@@ -3,7 +3,10 @@
 // Usage: bench_cg --matrix SPEC --solver NAME[,NAME...] [--tol 1e-8] [--maxit N] [--repeat 10]
 //                 [--warmup 1] [--mode solve|fixed] [--problem random|a1|unit] [--power TEXT]
 //                 [--csv FILE] [--label TEXT] [--progress 0|1] [--solutions FILE]
-//                 [--compare all|same-precond]
+//                 [--compare all|same-precond] [--threads 1] [--blocks 0]
+//
+// --threads sets the OpenMP threads of the parallel solvers (ours-omp-*, ours-bj-*, eigen-*-omp); the others
+// run on one thread whatever it says. --blocks sets the blocks of ours-bj-*, by default the thread count.
 //
 // Solvers take turns round by round (A, B, then B, A, ...), so a machine that slows down
 // mid-run affects them equally and none always goes first. A solver that fails is reported
@@ -43,6 +46,7 @@
 #include "ssolve/csv.hpp"
 #include "ssolve/generators.hpp"
 #include "ssolve/manifest.hpp"
+#include "ssolve/threads.hpp"
 #include "ssolve/timer.hpp"
 #include "ssolve/verify.hpp"
 
@@ -104,7 +108,10 @@ void write_solutions(const std::string& path, const std::string& matrix, const s
 int main(int argc, char** argv) {
   try {
     const ssolve_cli::Args args(argc, argv, {"matrix", "solver", "tol", "maxit", "repeat", "warmup", "mode", "problem",
-                                             "power", "csv", "label", "progress", "solutions", "compare"});
+                                             "power", "csv", "label", "progress", "solutions", "compare", "threads",
+                                             "blocks"});
+    set_threads(args.get_count("threads", 1, 1));
+    set_block_count(args.get_count("blocks", 0, 0));
     const std::string spec = args.required("matrix");
     const std::string solver_list = args.required("solver");
     const int repeats = args.get_count("repeat", 10, 1);
@@ -145,7 +152,7 @@ int main(int argc, char** argv) {
          {"matrix", "n", "nnz", "solver", "precond", "tol", "maxit", "repeat", "status", "spmv_count",
           "rel_res_recursive", "rel_res_true", "setup_s", "solve_s", "per_spmv_s", "label",
           "mode", "warmup", "repeats", "preparation_s", "verification_s", "end_to_end_s", "eigen_version",
-          "input", "matrix_id", "run_id", "problem", "power"}) {
+          "input", "matrix_id", "run_id", "problem", "power", "blocks"}) {
       columns.push_back(column);
     }
     std::unique_ptr<CsvWriter> csv;
@@ -227,7 +234,10 @@ int main(int argc, char** argv) {
                                                  fmt_double(preparation_seconds),
                                                  fmt_double(result.verification_seconds), fmt_double(end_to_end),
                                                  eigen_version(), spec, fingerprint, run_id, problem,
-                                                 args.get("power", "unknown")};
+                                                 args.get("power", "unknown"),
+                                                 solver.name.find("-bj-") != std::string::npos
+                                                     ? std::to_string(block_count())
+                                                     : std::string()};
         row.insert(row.end(), values.begin(), values.end());
         csv->write_row(row);
       }

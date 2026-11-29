@@ -71,6 +71,19 @@ class SeqVectorBackend : public Backend {
     for (std::size_t i = 0; i < size_; ++i) p[i] = inv_diag[i] * r[i] + beta * p[i];
   }
 
+  double weighted_dot(const double* SSOLVE_RESTRICT d, const double* SSOLVE_RESTRICT v) const override {
+    double sum = 0.0;
+#pragma omp simd reduction(+ : sum)
+    for (std::size_t i = 0; i < size_; ++i) sum += d[i] * v[i] * v[i];
+    return sum;
+  }
+
+  void multiply(const double* SSOLVE_RESTRICT d, const double* SSOLVE_RESTRICT x,
+                double* SSOLVE_RESTRICT y) const override {
+#pragma omp simd
+    for (std::size_t i = 0; i < size_; ++i) y[i] = d[i] * x[i];
+  }
+
  protected:
   std::size_t size_;
 };

@@ -14,7 +14,7 @@ int main(int argc, char** argv) {
       argc, argv, "cg_jacobi", "CG + Jacobi, CSR", [](const CsrMatrix& a, const double* b, double* x, const SolveOptions& options) {
         const double setup_start = wall_seconds();
         const JacobiScaling scaling = jacobi_scaling(a);
-        const auto backend = make_seq_backend_unit_diagonal(clone(scaling.off_diagonal));
+        const auto backend = ssolve_methods::csr_backend_unit_diagonal(clone(scaling.off_diagonal));
         const double setup_seconds = wall_seconds() - setup_start;
 
         SolveResult result;

@@ -12,6 +12,10 @@ noisier. Pass --allow-battery to measure anyway. The power source is recorded in
 Example:
   python3 scripts/run_bench.py --build ~/p08/build/release --solvers eigen-E0,ours \\
       --data-dir ~/p08/data --maxit 200 --out results/my-laptop/g1.csv
+
+The parallel solvers (ours-omp-*, ours-bj-*, eigen-E1-omp, eigen-E4-omp) run on --threads threads. With
+more than one thread, --pin must list at least that many logical CPUs (taskset syntax, e.g. 0,2,4-11), and
+each thread is bound to one of them through OMP_PLACES and OMP_PROC_BIND=close.
 """
 import argparse
 import json
@@ -52,6 +56,30 @@ def pin_prefix(pin):
         print("NOTE: taskset is not available, so runs are not pinned to a core")
         return []
     return ["taskset", "-c", pin]
+
+
+def expand_cpus(text):
+    """'0,2,4-6' -> [0, 2, 4, 5, 6]."""
+    cpus = []
+    for part in text.split(","):
+        if "-" in part:
+            low, high = part.split("-")
+            cpus.extend(range(int(low), int(high) + 1))
+        else:
+            cpus.append(int(part))
+    return cpus
+
+
+def thread_environment(pin, threads):
+    """The environment for bench_cg: one OpenMP place per pinned CPU, threads bound to them."""
+    env = dict(os.environ)
+    if threads > 1 and pin != "none":
+        cpus = expand_cpus(pin)
+        if len(cpus) < threads:
+            raise ValueError(f"--pin {pin} lists {len(cpus)} CPUs for {threads} threads")
+        env["OMP_PLACES"] = ",".join(f"{{{cpu}}}" for cpu in cpus[:threads])
+        env["OMP_PROC_BIND"] = "close"
+    return env
 
 
 def power_from_windows(text):
@@ -114,6 +142,8 @@ def main():
     parser.add_argument("--suite", default=str(ROOT / "scripts" / "suite.json"))
     parser.add_argument("--data-dir", default=str(ROOT / "data"), help="directory holding NAME.mtx files")
     parser.add_argument("--pin", default="2", help="logical CPU for taskset, or 'none'")
+    parser.add_argument("--threads", type=int, default=1, help="OpenMP threads of the parallel solvers")
+    parser.add_argument("--blocks", type=int, default=0, help="blocks of ours-bj-*; 0 means the thread count")
     parser.add_argument("--repeat", default="10")
     parser.add_argument("--warmup", default="1")
     parser.add_argument("--mode", choices=("solve", "fixed"), default="solve")
@@ -134,6 +164,12 @@ def main():
     args = parser.parse_args()
     if args.compare is not None and args.solutions is None:
         parser.error("--compare needs --solutions")
+    if args.threads < 1 or args.blocks < 0:
+        parser.error("--threads must be at least 1 and --blocks not negative")
+    try:
+        env = thread_environment(args.pin, args.threads)
+    except ValueError as error:
+        parser.error(str(error))
 
     power = detect_power() if args.power == "auto" else args.power
     if power == "battery" and not args.allow_battery:
@@ -159,6 +195,7 @@ def main():
             continue
         command = [*prefix, binary, "--matrix", spec, "--solver", args.solvers, "--repeat", args.repeat, "--csv", args.out]
         command += ["--warmup", args.warmup, "--mode", args.mode, "--power", power]
+        command += ["--threads", str(args.threads), "--blocks", str(args.blocks)]
         if args.problem is not None:
             command += ["--problem", args.problem]
         if args.maxit is not None:
@@ -173,7 +210,7 @@ def main():
         if args.compare is not None:
             command += ["--compare", args.compare]
         try:
-            done = subprocess.run(command, capture_output=True, text=True, timeout=args.timeout)
+            done = subprocess.run(command, capture_output=True, text=True, timeout=args.timeout, env=env)
         except subprocess.TimeoutExpired as error:
             # Finished rows are already in the CSV, because bench_cg flushes after each one.
             output = error.stdout.decode(errors="replace") if isinstance(error.stdout, bytes) else (error.stdout or "")

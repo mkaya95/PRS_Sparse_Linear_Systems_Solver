@@ -18,6 +18,9 @@ ssolve::SolveResult eigen_cg(const ssolve::CsrMatrix& a, const double* b, double
   using RowMajorMatrix = Eigen::SparseMatrix<double, Eigen::RowMajor, int>;
   if (a.nnz() > std::numeric_limits<int>::max()) throw std::runtime_error("Eigen supports at most 2^31 - 1 non-zeros");
 
+#ifndef EIGEN_DONT_PARALLELIZE
+  Eigen::setNbThreads(max_threads());  // the *_omp executables: Eigen's SpMV on every thread given
+#endif
   const double setup_start = wall_seconds();
   AlignedArray<int> row_ptr(a.row_ptr.size());
   for (std::size_t i = 0; i < a.row_ptr.size(); ++i) row_ptr[i] = static_cast<int>(a.row_ptr[i]);

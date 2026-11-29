@@ -14,7 +14,7 @@ int main(int argc, char** argv) {
       argc, argv, "cg_sell_jacobi", "CG + Jacobi, SELL-8-256", [](const CsrMatrix& a, const double* b, double* x, const SolveOptions& options) {
         const double setup_start = wall_seconds();
         const JacobiScaling scaling = jacobi_scaling(a);
-        const auto backend = make_sell_backend_unit_diagonal(scaling.off_diagonal);
+        const auto backend = ssolve_methods::sell_backend_unit_diagonal(scaling.off_diagonal);
         const double setup_seconds = wall_seconds() - setup_start;
 
         SolveResult result;

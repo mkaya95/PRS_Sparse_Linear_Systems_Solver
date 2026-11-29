@@ -4,12 +4,14 @@
 
 #include "kernels.hpp"
 #include "ssolve/aligned_array.hpp"
+#include "ssolve/threads.hpp"
 
 using namespace ssolve;
 
 namespace ssolve_bench {
 
 KernelSet eigen_kernels(const CsrMatrix& a) {
+  Eigen::setNbThreads(1);  // the kernels are compared on one thread
   using Matrix = Eigen::SparseMatrix<double, Eigen::RowMajor, int>;
   using ConstVector = Eigen::Map<const Eigen::VectorXd>;
   using Vector = Eigen::Map<Eigen::VectorXd>;

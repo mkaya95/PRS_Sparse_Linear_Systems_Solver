@@ -42,6 +42,12 @@ class Backend {
 
   // p = inv_diag · r + beta p, without ever storing z
   virtual void jacobi_direction(const double* inv_diag, const double* r, double beta, double* p) const = 0;
+
+  // Σ dᵢ vᵢ², the norm the Jacobi-scaled system stops on (jacobi_scaled.hpp)
+  virtual double weighted_dot(const double* d, const double* v) const = 0;
+
+  // y = d · x elementwise
+  virtual void multiply(const double* d, const double* x, double* y) const = 0;
 };
 
 // The sequential backend takes ownership of the matrix. It uses 32-bit row pointers when

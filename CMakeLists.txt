@@ -15,6 +15,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(SSOLVE_NATIVE "Compile for this machine's CPU with -march=native" ON)
+option(SSOLVE_OPENMP "Build the OpenMP backends with threads (docs/openmp-plan.md); OFF runs them on one thread" ON)
 set(SSOLVE_EIGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/eigen" CACHE PATH "Eigen checkout to benchmark against")
 
 # Same flags for our code and Eigen, so comparisons are fair.
@@ -32,6 +33,10 @@ string(STRIP "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${build_type_upper}} -fopenmp
 if(SSOLVE_NATIVE)
   string(APPEND build_flags " -march=native")
 endif()
+if(SSOLVE_OPENMP)
+  find_package(OpenMP REQUIRED COMPONENTS CXX)
+  string(APPEND build_flags " -fopenmp")
+endif()
 set(build_info_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(build_info_header "${build_info_dir}/ssolve_build_info.h")
 add_custom_target(ssolve_build_info
@@ -45,6 +50,8 @@ add_library(ssolve STATIC
   src/bench/compare.cpp
   src/bench/csv.cpp
   src/bench/manifest.cpp
+  src/backends/omp/omp_backend.cpp
+  src/backends/omp/omp_sell_backend.cpp
   src/backends/seq/seq_backend.cpp
   src/backends/seq/sell_backend.cpp
   src/formats/csr.cpp
@@ -54,6 +61,7 @@ add_library(ssolve STATIC
   src/io/mtx_reader.cpp
   src/io/matrix_spec.cpp
   src/precond/basic.cpp
+  src/precond/block_jacobi.cpp
   src/precond/ic0.cpp
   src/precond/incomplete_cholesky.cpp
   src/precond/sgs.cpp
@@ -61,8 +69,13 @@ add_library(ssolve STATIC
   src/solvers/cg.cpp
   src/solvers/cg_history.cpp
   src/solvers/jacobi_scaled.cpp
+  src/threads.cpp
   src/verify.cpp
 )
+# PUBLIC: every program sets its thread count (ssolve/threads.hpp), and Eigen's OpenMP baselines need it too.
+if(SSOLVE_OPENMP)
+  target_link_libraries(ssolve PUBLIC OpenMP::OpenMP_CXX)
+endif()
 add_dependencies(ssolve ssolve_build_info)
 set_source_files_properties(src/bench/manifest.cpp PROPERTIES INCLUDE_DIRECTORIES "${build_info_dir}")
 
@@ -78,13 +91,12 @@ if(SSOLVE_VEC_REPORT)
                               PROPERTIES COMPILE_OPTIONS "${vec_report_flags}")
 endif()
 
-# STREAM measures the machine's memory bandwidth, so it alone uses threads for now.
-find_package(OpenMP)
+# STREAM measures the machine's memory bandwidth, the roof every parallel result is compared to.
 add_executable(stream apps/stream.cpp)
 target_link_libraries(stream PRIVATE ssolve)
-if(OpenMP_CXX_FOUND)
-  target_link_libraries(stream PRIVATE OpenMP::OpenMP_CXX)
-endif()
+# Each CG kernel's bytes and rate against the memory's read and copy rates (apps/roofline.cpp).
+add_executable(roofline apps/roofline.cpp)
+target_link_libraries(roofline PRIVATE ssolve)
 
 # Benchmark fixtures: the Eigen baselines and the optimization ladder.
 add_library(ssolve_bench STATIC
@@ -96,7 +108,9 @@ add_library(ssolve_bench STATIC
 )
 target_include_directories(ssolve_bench PUBLIC bench)
 target_include_directories(ssolve_bench SYSTEM PRIVATE "${SSOLVE_EIGEN_DIR}")
-target_compile_definitions(ssolve_bench PRIVATE EIGEN_DONT_PARALLELIZE)
+# No EIGEN_DONT_PARALLELIZE here: with OpenMP, Eigen's thread count is set per solver at run time
+# (bench/eigen_solvers.cpp), 1 for eigen-E0 to E4, which then run Eigen's sequential loop. Defining it for
+# some files of one program and not others would compile Eigen's inline templates two ways.
 target_link_libraries(ssolve_bench PUBLIC ssolve)
 
 add_executable(bench_cg apps/bench_cg.cpp)
@@ -115,7 +129,10 @@ find_path(SSOLVE_ITT_INCLUDE ittnotify.h
   HINTS "$ENV{VTUNE_PROFILER_DIR}/include" /opt/intel/oneapi/vtune/latest/include)
 find_library(SSOLVE_ITT_LIBRARY NAMES libittnotify.a ittnotify
   HINTS "$ENV{VTUNE_PROFILER_DIR}/lib64" /opt/intel/oneapi/vtune/latest/lib64)
-set(ssolve_methods cg_jacobi cg_sell_jacobi cg_sgs cg_ic cg_ic_fixed cg_ic0 cg_ic0_rcm eigen_e1 eigen_e4)
+# The *_bj methods are the block-Jacobi forms of the triangular preconditioners (ssolve/block_jacobi.hpp);
+# eigen_*_omp are Eigen with its OpenMP SpMV. --threads N runs our methods on the OpenMP backends.
+set(ssolve_methods cg_jacobi cg_sell_jacobi cg_sgs cg_ic cg_ic_fixed cg_ic0 cg_ic0_rcm eigen_e1 eigen_e4
+                   cg_sgs_bj cg_ic_fixed_bj cg_ic0_bj cg_ic0_rcm_bj eigen_e1_omp eigen_e4_omp)
 foreach(method IN LISTS ssolve_methods)
   add_executable(${method} apps/methods/${method}.cpp)
   target_link_libraries(${method} PRIVATE ssolve)
@@ -126,10 +143,11 @@ foreach(method IN LISTS ssolve_methods)
     target_link_libraries(${method} PRIVATE "${SSOLVE_ITT_LIBRARY}" ${CMAKE_DL_LIBS})
   endif()
 endforeach()
-foreach(method eigen_e1 eigen_e4)
+foreach(method eigen_e1 eigen_e4 eigen_e1_omp eigen_e4_omp)
   target_include_directories(${method} SYSTEM PRIVATE "${SSOLVE_EIGEN_DIR}")
-  target_compile_definitions(${method} PRIVATE EIGEN_DONT_PARALLELIZE)
 endforeach()
+target_compile_definitions(eigen_e1 PRIVATE EIGEN_DONT_PARALLELIZE)
+target_compile_definitions(eigen_e4 PRIVATE EIGEN_DONT_PARALLELIZE)
 add_custom_target(methods DEPENDS ${ssolve_methods})
 
 enable_testing()
@@ -153,6 +171,8 @@ ssolve_test(test_reorder)
 ssolve_test(test_precond)
 ssolve_test(test_triangular)
 ssolve_test(test_jacobi_scaled)
+ssolve_test(test_omp)
+ssolve_test(test_block_jacobi)
 
 add_executable(test_solvers tests/test_solvers.cpp)
 target_include_directories(test_solvers PRIVATE tests)

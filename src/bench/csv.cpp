@@ -9,8 +9,17 @@ namespace ssolve {
 CsvWriter::CsvWriter(const std::string& path, std::vector<std::string> columns) : column_count_(columns.size()) {
   bool needs_header = true;
   {
-    std::ifstream existing(path, std::ios::binary | std::ios::ate);
-    if (existing && existing.tellg() > 0) needs_header = false;
+    std::ifstream existing(path, std::ios::binary);
+    std::string header;
+    if (existing && std::getline(existing, header)) {
+      needs_header = false;
+      std::string expected;
+      for (std::size_t i = 0; i < columns.size(); ++i) expected += (i ? "," : "") + csv_escape(columns[i]);
+      if (!header.empty() && header.back() == '\r') header.pop_back();
+      if (header != expected) {
+        throw std::runtime_error("CSV file " + path + " has other columns than this program writes; write to a new file");
+      }
+    }
   }
   out_.open(path, std::ios::app);
   if (!out_) throw std::runtime_error("cannot open CSV file: " + path);

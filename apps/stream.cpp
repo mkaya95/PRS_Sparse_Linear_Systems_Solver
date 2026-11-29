@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
     }
 
     std::vector<std::string> columns = manifest_columns();
-    for (const char* column : {"threads", "kernel", "array_bytes", "best_gb_per_s"}) columns.push_back(column);
+    for (const char* column : {"kernel", "array_bytes", "best_gb_per_s"}) columns.push_back(column);  // threads: manifest
     std::unique_ptr<CsvWriter> csv;
     if (args.has("csv")) csv = std::make_unique<CsvWriter>(args.required("csv"), columns);
 
@@ -134,7 +134,6 @@ int main(int argc, char** argv) {
       std::printf("%-8s %12.2f\n", k.name.c_str(), gb_per_s);
       if (csv) {
         std::vector<std::string> row = manifest_values(manifest);
-        row.push_back(std::to_string(threads));
         row.push_back(k.name);
         row.push_back(std::to_string(array_bytes));
         row.push_back(fmt_double(gb_per_s));

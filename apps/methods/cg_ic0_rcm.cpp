@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
         const double setup_start = wall_seconds();
         const std::vector<Index> order = reverse_cuthill_mckee(a);
         const CsrMatrix reordered = permute_symmetric(a, order);
-        const auto backend = make_seq_backend(clone(reordered));
+        const auto backend = ssolve_methods::csr_backend(clone(reordered));
         const auto precond = make_preconditioner(Precond::IncompleteCholeskyZero, reordered);
         const double setup_seconds = wall_seconds() - setup_start;
 

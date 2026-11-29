@@ -9,7 +9,8 @@ namespace ssolve {
 
 class CsvWriter {
  public:
-  // Writes the header only if the file is new or empty. Throws if it cannot be opened.
+  // Writes the header only if the file is new or empty. Throws if it cannot be opened, or if the file
+  // already has a different header: appending rows of other columns would misalign every later reader.
   CsvWriter(const std::string& path, std::vector<std::string> columns);
 
   // Throws if the number of values differs from the number of columns.

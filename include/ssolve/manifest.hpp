@@ -21,6 +21,8 @@ struct Manifest {
   std::int64_t l2_bytes = 0;
   std::int64_t l3_bytes = 0;
   std::int64_t mem_bytes = 0;
+  int threads = 1;          // OpenMP threads set when the manifest was collected (ssolve/threads.hpp)
+  std::string openmp_env;   // OMP_PLACES, OMP_PROC_BIND and the like, as set in the environment
 };
 
 // Anything that cannot be read stays at its default, because a run should never stop for it.

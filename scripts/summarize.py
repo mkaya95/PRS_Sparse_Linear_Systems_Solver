@@ -184,7 +184,7 @@ def check_configuration(configurations, key, row, fields=None):
     if fields is None:
         fields = ("n", "nnz", "matrix_id", "input", "problem", "tol", "mode", "cpu_model", "compiler", "flags",
                   "git_commit", "eigen_commit", "eigen_version", "affinity", "warmup", "repeats",
-                  "logical_cpus", "physical_cores", "l3_bytes", "mem_bytes", "hostname")
+                  "logical_cpus", "physical_cores", "l3_bytes", "mem_bytes", "hostname", "threads", "openmp_env")
     signature = tuple(row.get(field, "") for field in fields)
     if key in configurations and configurations[key] != signature:
         raise ValueError(f"incompatible benchmark configurations for {key}; summarize separately")

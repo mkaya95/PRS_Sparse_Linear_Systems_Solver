@@ -4,5 +4,6 @@
 int main(int argc, char** argv) {
   return ssolve_methods::method_main(
       argc, argv, "eigen_e4", "Eigen CG + incomplete Cholesky, natural order",
-      ssolve_methods::eigen_cg<Eigen::IncompleteCholesky<double, Eigen::Lower, Eigen::NaturalOrdering<int>>>);
+      ssolve_methods::eigen_cg<Eigen::IncompleteCholesky<double, Eigen::Lower, Eigen::NaturalOrdering<int>>>,
+      ssolve_methods::Threading::Sequential);
 }

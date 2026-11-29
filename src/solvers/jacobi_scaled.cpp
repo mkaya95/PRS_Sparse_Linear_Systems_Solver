@@ -30,14 +30,7 @@ class ScaledJacobiPreconditioner final : public Preconditioner {
     backend.xpby(r, beta, p);
   }
 
-  double norm_squared(const Backend& backend, const double* v) override {
-    const std::size_t n = static_cast<std::size_t>(backend.n());
-    const double* SSOLVE_RESTRICT const d = diagonal_;
-    double sum = 0.0;
-#pragma omp simd reduction(+ : sum)
-    for (std::size_t i = 0; i < n; ++i) sum += d[i] * v[i] * v[i];
-    return sum;
-  }
+  double norm_squared(const Backend& backend, const double* v) override { return backend.weighted_dot(diagonal_, v); }
 
  private:
   const double* diagonal_;
@@ -91,13 +84,13 @@ SolveResult cg_scaled_jacobi(const Backend& backend, const JacobiScaling& scalin
   const double start = wall_seconds();
   const double* SSOLVE_RESTRICT const s = scaling.scale.data();
   AlignedArray<double> scaled_b(n), scaled_x(n);
-  for (std::size_t i = 0; i < n; ++i) scaled_b[i] = s[i] * b[i];
+  backend.multiply(s, b, scaled_b.data());
   if (options.use_initial_guess) {
     for (std::size_t i = 0; i < n; ++i) scaled_x[i] = x[i] / s[i];
   }
   ScaledJacobiPreconditioner precond(scaling.diagonal.data());
   SolveResult result = cg(backend, precond, scaled_b.data(), scaled_x.data(), options);
-  for (std::size_t i = 0; i < n; ++i) x[i] = s[i] * scaled_x[i];
+  backend.multiply(s, scaled_x.data(), x);
   result.solve_seconds = wall_seconds() - start;
   return result;
 }

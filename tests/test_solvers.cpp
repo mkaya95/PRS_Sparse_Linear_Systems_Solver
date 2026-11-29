@@ -273,9 +273,10 @@ TEST(our_solvers_match_eigen_spmv_counts) {
   const SolveResult jacobi = solve(ssolve_bench::find_solver("eigen-E1"), poisson, b, x);
   const SolveResult ic = solve(ssolve_bench::find_solver("eigen-E4"), poisson, b, x);
   for (const NamedSolver& solver : ssolve_bench::our_solvers()) {
-    // Symmetric Gauss-Seidel, the corrected incomplete Cholesky and IC(0) have no Eigen counterpart.
+    // Symmetric Gauss-Seidel, the corrected incomplete Cholesky and IC(0) have no Eigen counterpart, and the
+    // block-Jacobi forms (ours-bj-*) drop coupling on purpose, so they need more iterations than Eigen.
     if (solver.precond == Precond::SymGaussSeidel || solver.precond == Precond::IncompleteCholeskyFixed ||
-        solver.precond == Precond::IncompleteCholeskyZero) {
+        solver.precond == Precond::IncompleteCholeskyZero || solver.name.find("-bj-") != std::string::npos) {
       continue;
     }
     const SolveResult ours = solve(solver, poisson, b, x);

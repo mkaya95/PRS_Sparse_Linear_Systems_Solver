@@ -5,6 +5,10 @@
 //   E2  column-major  Lower        Diagonal            what a default Eigen user gets
 //   E3  row-major     Lower|Upper  IncompleteCholesky  preconditioner baseline
 //   E4  row-major     Lower|Upper  IncompleteCholesky with natural ordering, the counterpart of ours-ic
+//
+// E0 to E4 run on one thread. eigen-E1-omp and eigen-E4-omp are E1 and E4 with Eigen's own OpenMP: its
+// SpMV runs on all the threads set (ssolve/threads.hpp), while its vector operations and its triangular
+// solves stay sequential. That is what Eigen parallelizes, and the reference for our parallel solvers.
 #include <Eigen/IterativeLinearSolvers>
 #include <Eigen/Sparse>
 #include <limits>
@@ -12,6 +16,7 @@
 
 #include "registry.hpp"
 #include "ssolve/aligned_array.hpp"
+#include "ssolve/threads.hpp"
 #include "ssolve/timer.hpp"
 #include "ssolve/verify.hpp"
 
@@ -24,9 +29,10 @@ namespace {
 using RowMajorMatrix = Eigen::SparseMatrix<double, Eigen::RowMajor, int>;
 using ColMajorMatrix = Eigen::SparseMatrix<double, Eigen::ColMajor, int>;
 
-template <class Sparse, int UpLo, class Preconditioner>
+template <class Sparse, int UpLo, class Preconditioner, bool Parallel = false>
 SolveResult run_eigen(const CsrMatrix& a, const double* b, double* x, const SolveOptions& options) {
   validate_options(options);
+  Eigen::setNbThreads(Parallel ? max_threads() : 1);
   if (a.n_rows != a.n_cols) throw std::runtime_error("Eigen conjugate gradient needs a square matrix");
   if (a.nnz() > std::numeric_limits<int>::max()) {
     throw std::runtime_error("Eigen driver supports at most 2^31 - 1 non-zeros");
@@ -111,6 +117,10 @@ std::vector<NamedSolver> eigen_solvers() {
       {"eigen-E3", Precond::IncompleteCholesky, run_eigen<RowMajorMatrix, Lower | Upper, IncompleteCholesky<double>>},
       {"eigen-E4", Precond::IncompleteCholesky,
        run_eigen<RowMajorMatrix, Lower | Upper, IncompleteCholesky<double, Lower, NaturalOrdering<int>>>},
+      {"eigen-E1-omp", Precond::Jacobi,
+       run_eigen<RowMajorMatrix, Lower | Upper, DiagonalPreconditioner<double>, true>},
+      {"eigen-E4-omp", Precond::IncompleteCholesky,
+       run_eigen<RowMajorMatrix, Lower | Upper, IncompleteCholesky<double, Lower, NaturalOrdering<int>>, true>},
   };
 }
 

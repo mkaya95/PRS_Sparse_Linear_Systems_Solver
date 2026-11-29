@@ -27,6 +27,10 @@ std::vector<NamedSolver> variant_solvers();  // our solver with other storage fo
 std::vector<NamedSolver> our_solvers();      // ladder and variants: every solver of ours
 std::vector<NamedSolver> all_solvers();
 
+// The blocks of the ours-bj-* solvers (ssolve/block_jacobi.hpp); 0, the default, means the thread count.
+void set_block_count(int blocks);
+int block_count();
+
 // Throws, listing the valid names, if `name` is unknown.
 NamedSolver find_solver(const std::string& name);
 
