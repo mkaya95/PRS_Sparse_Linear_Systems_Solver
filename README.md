@@ -1,6 +1,6 @@
 # P08: Sparse Linear Systems Solver
 
-A sequential FP64 conjugate gradient solver with CSR or SELL-C-σ storage and Jacobi, symmetric Gauss-Seidel or incomplete Cholesky preconditioning, benchmarked against Eigen. How it works: [solver flow](docs/solver-flow.md) and [benchmark flow](docs/benchmark-flow.md). Measurements: [docs/results](docs/results).
+An FP64 conjugate gradient solver with CSR or SELL-C-σ storage and Jacobi, symmetric Gauss-Seidel or incomplete Cholesky preconditioning, sequential or parallel with OpenMP, benchmarked against Eigen. How it is parallelized, and why: [the OpenMP plan](docs/openmp-plan.md). How it works: [solver flow](docs/solver-flow.md) and [benchmark flow](docs/benchmark-flow.md). Measurements: [docs/results](docs/results).
 
 ## Install
 
@@ -48,7 +48,7 @@ cmake --preset profile -DCMAKE_CXX_COMPILER=g++
 cmake --build build/profile --target solve bench_cg
 ```
 
-Each of the nine methods has its own executable with its own `main` (`apps/methods`), so VTune profiles one method at a time and sees none of the others' code. They are built into `build/profile/methods`:
+Each method (the nine sequential ones and the six parallel ones added with OpenMP) has its own executable with its own `main` (`apps/methods`), so VTune profiles one method at a time and sees none of the others' code. They are built into `build/profile/methods`:
 
 | Executable | Method |
 | --- | --- |
@@ -61,6 +61,14 @@ Each of the nine methods has its own executable with its own `main` (`apps/metho
 | `cg_ic0_rcm` | CG + IC(0) on the RCM-reordered matrix |
 | `eigen_e1` | Eigen's CG + Jacobi |
 | `eigen_e4` | Eigen's CG + incomplete Cholesky |
+| `cg_sgs_bj` | CG + block-Jacobi symmetric Gauss-Seidel |
+| `cg_ic_fixed_bj` | CG + block-Jacobi incomplete Cholesky, bugs corrected |
+| `cg_ic0_bj` | CG + block-Jacobi IC(0) |
+| `cg_ic0_rcm_bj` | CG + block-Jacobi IC(0) on the RCM-reordered matrix |
+| `eigen_e1_omp` | Eigen's CG + Jacobi with Eigen's OpenMP |
+| `eigen_e4_omp` | Eigen's CG + incomplete Cholesky with Eigen's OpenMP |
+
+Without `--threads`, each of our methods runs the sequential code. `--threads N` runs it on the OpenMP backend with N threads; the triangular sweeps of `cg_sgs`, `cg_ic`, `cg_ic_fixed`, `cg_ic0` and `cg_ic0_rcm` stay sequential, so their preconditioner is unchanged. The `_bj` methods cut the rows into `--blocks` blocks (by default the thread count), each with its own preconditioner, and run the blocks in parallel; the coupling between blocks is dropped, which costs some iterations. `eigen_e1` and `eigen_e4` stay sequential; their `_omp` counterparts run Eigen's own parallel SpMV on `--threads` threads.
 
 VTune starts paused and each executable resumes it only for its iterations, through VTune's ITT library, so reading the matrix and building the preconditioner stay out of the numbers. The kernel must first let VTune read the processor's counters, and Intel's sampling driver must be loaded; `boot-script --install` loads it at every boot:
 
@@ -70,11 +78,25 @@ sudo sysctl kernel.perf_event_paranoid=0 kernel.kptr_restrict=0 kernel.yama.ptra
 sudo /opt/intel/oneapi/vtune/latest/sepdk/src/insmod-sep -g "$(id -gn)"   # Intel's sampling driver
 cmake --build build/profile --target methods
 scripts/profile_method.sh cg_ic0 ~/p08/data/thermal2.mtx results/my-machine/vtune   # one method
-scripts/profile_vtune.sh ~/p08/data/thermal2.mtx results/my-machine/vtune           # all nine, one by one
+scripts/profile_vtune.sh ~/p08/data/thermal2.mtx results/my-machine/vtune           # the nine sequential ones, one by one
 python3 scripts/vtune_table.py results/before results/after                           # before -> after
 ```
 
 The VTune result folders go to `~/p08/vtune-methods`; open one from `vtune-gui` with **Open Result…** and its `.vtune` file (VTune 2026.6 ignores a result path given on the command line). Screenshots of every method's views, before and after, are in `results/i5-1335U-linux/vtune-methods/screenshots`. What the per-method profiles showed, and what was optimized because of them, is in [profiling po metodama](docs/profiling-po-metodama.md) (in Bosnian). The earlier profile of the shared `solve` binary is in [the VTune results](docs/results/vtune-i5-1335U-linux.md).
+
+## Run in parallel
+
+Bind one OpenMP thread to each logical CPU you choose. `scripts/thread_sweep.py placements` lists this machine's P-cores and E-cores and the placements built from them:
+
+```bash
+OMP_PLACES="{0},{2}" OMP_PROC_BIND=close build/release/methods/cg_jacobi --matrix ~/p08/data/thermal2.mtx --threads 2
+build/release/solve --matrix ~/p08/data/thermal2.mtx --precond ic0 --order rcm --threads 4 --blocks 4
+python3 scripts/thread_sweep.py stream --build build/release --out results/my-machine/stream-placements.csv
+python3 scripts/thread_sweep.py methods --build build/release --matrix ~/p08/data/thermal2.mtx \
+    --methods cg_jacobi,cg_ic0_rcm_bj --maxit 300 --repeat 3 --out results/my-machine/scaling-thermal2.csv
+```
+
+Every sum is added in a fixed order of row chunks, so a solve gives bitwise the same answer with any number of threads. `build/release/roofline --matrix M --threads N` shows how close each kernel of an iteration runs to what the memory can deliver. `run_bench.py --threads N --pin 0,2,4-11` runs the parallel benchmark solvers (`ours-omp-*`, `ours-bj-*`, `eigen-E1-omp`, `eigen-E4-omp`), and `profile_method.sh METHOD MATRIX DIR RAW 0,2,4-11` profiles a method on those CPUs. Results and explanations: [docs/results/openmp-i5-1335U-linux.md](docs/results/openmp-i5-1335U-linux.md); a guide for presenting them, in Bosnian: [docs/vodic-prezentacija-paralelizacija.md](docs/vodic-prezentacija-paralelizacija.md).
 
 ## Run the solver
 
@@ -87,7 +109,7 @@ build/release/solve --matrix poisson3d:100 --format sell --chunk 8 --sigma 256
 build/release/solve --matrix path/to/ldoor.mtx --precond ic0 --order rcm
 ```
 
-The matrix must be symmetric positive definite. `--precond` is `none` (the default), `jacobi`, `sgs` (symmetric Gauss-Seidel), `ic` (incomplete Cholesky, Eigen's operation for operation), `ic-fixed` (the same with Eigen's two bugs corrected) or `ic0` (incomplete Cholesky that keeps exactly the matrix's own pattern). Without `--rhs`, the solver uses b = A·1. A `--rhs` file holds exactly n numbers separated by whitespace. `--problem random` instead uses the right-hand side the benchmarks use. `--history h.txt` writes ‖r‖ / ‖b‖ before the first iteration and after each one, one value per line. `--format sell` stores the matrix as SELL-C-σ instead of CSR: chunks of C rows (4, 8, 16 or 32), sorted by length inside windows of σ rows; the output shows how much padding that adds. `--order rcm` first renumbers the unknowns by reverse Cuthill-McKee, which pulls the non-zeros towards the diagonal; the answer is written in the file's original order.
+The matrix must be symmetric positive definite. `--precond` is `none` (the default), `jacobi`, `sgs` (symmetric Gauss-Seidel), `ic` (incomplete Cholesky, Eigen's operation for operation), `ic-fixed` (the same with Eigen's two bugs corrected) or `ic0` (incomplete Cholesky that keeps exactly the matrix's own pattern). Without `--rhs`, the solver uses b = A·1. A `--rhs` file holds exactly n numbers separated by whitespace. `--problem random` instead uses the right-hand side the benchmarks use. `--history h.txt` writes ‖r‖ / ‖b‖ before the first iteration and after each one, one value per line. `--format sell` stores the matrix as SELL-C-σ instead of CSR: chunks of C rows (4, 8, 16 or 32), sorted by length inside windows of σ rows; the output shows how much padding that adds. `--order rcm` first renumbers the unknowns by reverse Cuthill-McKee, which pulls the non-zeros towards the diagonal; the answer is written in the file's original order. `--threads N` solves on the OpenMP backend with N threads, and `--blocks B` uses the block-Jacobi form of `sgs`, `ic`, `ic-fixed` or `ic0` with B blocks.
 
 The exit status is 0 if the solve converged and its true residual was verified, 2 if it did not converge, and 1 for invalid input.
 
