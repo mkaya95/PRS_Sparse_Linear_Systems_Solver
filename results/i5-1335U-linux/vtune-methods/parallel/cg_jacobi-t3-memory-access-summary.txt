@@ -1,0 +1,43 @@
+Elapsed Time: 16.581s
+    CPU Time: 45.441s
+    Performance-core (P-core)
+        Memory Bound: 41.7% of Pipeline Slots
+            L1 Bound: 2.8% of Clockticks
+            L2 Bound: 1.6% of Clockticks
+            L3 Bound: 17.3% of Clockticks
+            DRAM Bound: 27.9% of Clockticks
+            Store Bound: 0.2% of Clockticks
+    Efficient-core (E-core)
+        Memory Bound: 0.0% of Clockticks
+            L1 Bound: 0.0% of Clockticks
+            L2 Bound: 0.0% of Clockticks
+            L3 Bound: 0.0% of Clockticks
+    Uncore
+        DRAM Bandwidth Bound: 100.0% of Elapsed Time
+    Loads: 51,252,737,536
+    Stores: 12,441,373,230
+    LLC Miss Count: 435,682,910
+    Average Latency (cycles): 37
+    Total Thread Count: 3
+    Paused Time: 1.046s
+
+Bandwidth Utilization
+Bandwidth Domain  Platform Maximum  Observed Maximum  Average  % of Elapsed Time with High BW Utilization(%)
+----------------  ----------------  ----------------  -------  ---------------------------------------------
+DRAM, GB/sec      25                          34.000   32.833                                         100.0%
+Collection and Platform Info
+    Application Command Line: taskset "-c" "0,1,3" "build/profile/methods/cg_jacobi" "--matrix" "/home/nottarik/p08/data/thermal2.mtx" "--maxit" "30000" "--threads" "3" 
+    User Name: nottarik
+    Operating System: 7.0.0-43-generic DISTRIB_ID=Ubuntu DISTRIB_RELEASE=24.04 DISTRIB_CODENAME=noble DISTRIB_DESCRIPTION="Ubuntu 24.04.4 LTS"
+    Computer Name: nottarik-t14
+    Result Size: 140.1 MB 
+    Collection start time: 17:58:50 29/11/2026 UTC
+    Collection stop time: 17:59:07 29/11/2026 UTC
+    Collector Type: Event-based sampling driver
+    CPU
+        Name: Intel(R) microarchitecture code named Raptorlake-P
+        Frequency: 2.496 GHz
+        Logical CPU Count: 12
+        Cache Allocation Technology
+            Level 2 capability: not detected
+            Level 3 capability: not detected

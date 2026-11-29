@@ -1,0 +1,88 @@
+vtune: Warning: Pause command is not supported for managed code profiling. Runtime overhead is still possible. Data size limit may be exceeded.
+vtune: Warning: To enable hardware event-based sampling, VTune Profiler has disabled the NMI watchdog timer. The watchdog timer will be re-enabled after collection completes.
+method         cg_ic0_rcm_bj (CG + block-Jacobi IC(0), CSR, RCM order)
+matrix         thermal2, n = 1228045, nnz = 8580313
+threads        11, OpenMP backend, OMP_PLACES={0},{1},{3},{4},{5},{6},{7},{8},{9},{10},{11};OMP_PROC_BIND=close
+blocks         11, dropping 0.322% of the lower triangle
+run 1          Converged, 921 iterations, setup 0.316 s, solve 9.951 s, 10.805 ms per iteration, residual 9.88e-09 (true 9.88e-09)
+The sampling collection paused.
+The sampling collection resumed.
+The sampling collection paused.
+
+vtune: Warning: Cannot locate debugging information for file `/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0'.
+
+vtune: Warning: Cannot locate file `x86_pkg_temp_thermal.ko'.
+
+vtune: Warning: Cannot locate file `vmlinux'.
+
+vtune: Warning: Cannot locate file `sep5.ko'.
+
+vtune: Warning: Cannot locate debugging information for the Linux kernel. Source-level analysis will not be possible. Function-level analysis will be limited to kernel symbol tables. See the Enabling Linux Kernel Analysis topic in the product online help for instructions.
+Elapsed Time: 11.213s
+    CPU Time: 98.888s
+        Effective Time: 98.873s
+        Spin Time: 0.015s
+        Overhead Time: 0s
+    Instructions Retired: 138,225,000,000
+    Microarchitecture Usage: 18.6% of Pipeline Slots
+     | You code efficiency on this platform is too low.
+     | 
+     | Possible cause: memory stalls, instruction starvation, branch
+     | misprediction or long latency instructions.
+     | 
+     | Next steps: Run Microarchitecture Exploration analysis to identify the
+     | cause of the low microarchitecture usage efficiency.
+     |
+        CPI Rate: 1.972
+         | The CPI may be too high. This could be caused by issues such as
+         | memory stalls, instruction starvation, branch misprediction or long
+         | latency instructions. Explore the other hardware-related metrics to
+         | identify what is causing high CPI.
+         |
+    Total Thread Count: 11
+    Paused Time: 1.260s
+
+Top Hotspots
+Function                                                                                                                                                                                                     Module         CPU Time  % of CPU Time(%)
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------  -------------  --------  ----------------
+_ZNK6ssolve16OmpVectorBackend10for_chunksIZNKS0_10sum_chunksIZZNKS_12_GLOBAL__N_113OmpCsrBackendIiLb0EE8spmv_dotEPKdPdENKUlT_E_clISt17integral_constantIiLi8EEEEDaS9_EUlmmE_EEdOS9_EUlmmmE_EEvSF_._omp_fn.0  cg_ic0_rcm_bj   39.368s             39.8%
+operator()<std::integral_constant<int, 4> >                                                                                                                                                                  cg_ic0_rcm_bj    8.949s              9.0%
+row_sum<4, float>                                                                                                                                                                                            cg_ic0_rcm_bj    8.664s              8.8%
+operator()<std::integral_constant<int, 3> >                                                                                                                                                                  cg_ic0_rcm_bj    6.545s              6.6%
+_ZN6ssolve12_GLOBAL__N_129BlockTriangularPreconditioner10for_blocksIZNS1_9directionERKNS_7BackendEPKddPdEUlmimE_EEvOT_._omp_fn.0                                                                             cg_ic0_rcm_bj    5.103s              5.2%
+[Others]                                                                                                                                                                                                     N/A             30.258s             30.6%
+Effective Physical Core Utilization: 79.9% (7.989 out of 10)
+ | The metric value is low, which may signal a poor physical CPU cores
+ | utilization caused by:
+ |     - load imbalance
+ |     - threading runtime overhead
+ |     - contended synchronization
+ |     - thread/process underutilization
+ |     - incorrect affinity that utilizes logical cores instead of physical
+ |       cores
+ | Explore sub-metrics to estimate the efficiency of MPI and OpenMP parallelism
+ | or run the Locks and Waits analysis to identify parallel bottlenecks for
+ | other parallel runtimes.
+ |
+    Effective Logical Core Utilization: 82.8% (9.934 out of 12)
+Collection and Platform Info
+    Application Command Line: taskset "-c" "0,1,3,4,5,6,7,8,9,10,11" "build/profile/methods/cg_ic0_rcm_bj" "--matrix" "/home/nottarik/p08/data/thermal2.mtx" "--maxit" "30000" "--threads" "11" "--blocks" "11" 
+    User Name: nottarik
+    Operating System: 7.0.0-43-generic DISTRIB_ID=Ubuntu DISTRIB_RELEASE=24.04 DISTRIB_CODENAME=noble DISTRIB_DESCRIPTION="Ubuntu 24.04.4 LTS"
+    Computer Name: nottarik-t14
+    Result Size: 80.0 MB 
+    Collection start time: 18:04:27 29/11/2026 UTC
+    Collection stop time: 18:04:38 29/11/2026 UTC
+    Collector Type: Event-based sampling driver
+    CPU
+        Name: Intel(R) microarchitecture code named Raptorlake-P
+        Frequency: 2.496 GHz
+        Logical CPU Count: 12
+        Cache Allocation Technology
+            Level 2 capability: not detected
+            Level 3 capability: not detected
+
+If you want to skip descriptions of detected performance issues in the report,
+enter: vtune -report summary -report-knob show-issues=false -r <my_result_dir>.
+Alternatively, you may view the report in the csv format: vtune -report
+<report_name> -format=csv.

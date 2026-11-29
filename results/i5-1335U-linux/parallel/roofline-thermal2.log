@@ -1,0 +1,63 @@
+## 1 threads
+matrix n = 1228045, off-diagonal nnz = 7352268, threads 1, one vector = 9.8 MB
+
+references                         moved         time        rate
+read                                58.8 MB     3.182 ms     18.5 GB/s
+copy (with write-allocate)         176.5 MB     5.901 ms     29.9 GB/s
+copy-stream (no allocate)          117.6 MB     4.426 ms     26.6 GB/s
+
+CSR kernels of one iteration                                     
+spmv_dot  q = A p, p·q            122.6 MB     6.118 ms     20.0 GB/s
+jacobi_update  x, r, sums           68.8 MB     1.963 ms     35.0 GB/s
+xpby  p = r + beta p                29.5 MB     0.663 ms     44.4 GB/s
+iteration (sum of the three)       220.9 MB     8.745 ms     25.3 GB/s
+  time if all moved at read                    11.947 ms   (at the read rate)
+
+SELL-8-256 kernels of one iteration                                     
+spmv_dot  q = A p, p·q            125.4 MB     5.583 ms     22.5 GB/s
+jacobi_update  x, r, sums           68.8 MB     1.929 ms     35.7 GB/s
+xpby  p = r + beta p                29.5 MB     0.842 ms     35.0 GB/s
+iteration (sum of the three)       223.6 MB     8.353 ms     26.8 GB/s
+  time if all moved at read                    12.096 ms   (at the read rate)
+## 3 threads
+matrix n = 1228045, off-diagonal nnz = 7352268, threads 3, one vector = 9.8 MB
+
+references                         moved         time        rate
+read                                58.8 MB     1.714 ms     34.3 GB/s
+copy (with write-allocate)         176.5 MB     5.237 ms     33.7 GB/s
+copy-stream (no allocate)          117.6 MB     3.555 ms     33.1 GB/s
+
+CSR kernels of one iteration                                     
+spmv_dot  q = A p, p·q            112.8 MB     3.753 ms     30.1 GB/s
+jacobi_update  x, r, sums           68.8 MB     1.811 ms     38.0 GB/s
+xpby  p = r + beta p                29.5 MB     0.457 ms     64.5 GB/s
+iteration (sum of the three)       211.0 MB     6.020 ms     35.1 GB/s
+  time if all moved at read                     6.151 ms   (at the read rate)
+
+SELL-8-256 kernels of one iteration                                     
+spmv_dot  q = A p, p·q            125.4 MB     3.832 ms     32.7 GB/s
+jacobi_update  x, r, sums           68.8 MB     1.798 ms     38.2 GB/s
+xpby  p = r + beta p                29.5 MB     0.450 ms     65.5 GB/s
+iteration (sum of the three)       223.6 MB     6.080 ms     36.8 GB/s
+  time if all moved at read                     6.517 ms   (at the read rate)
+## 11 threads
+matrix n = 1228045, off-diagonal nnz = 7352268, threads 11, one vector = 9.8 MB
+
+references                         moved         time        rate
+read                                58.8 MB     1.719 ms     34.2 GB/s
+copy (with write-allocate)         176.5 MB     4.810 ms     36.7 GB/s
+copy-stream (no allocate)          117.6 MB     3.517 ms     33.4 GB/s
+
+CSR kernels of one iteration                                     
+spmv_dot  q = A p, p·q            112.8 MB     3.783 ms     29.8 GB/s
+jacobi_update  x, r, sums           68.8 MB     2.020 ms     34.0 GB/s
+xpby  p = r + beta p                29.5 MB     0.363 ms     81.1 GB/s
+iteration (sum of the three)       211.0 MB     6.166 ms     34.2 GB/s
+  time if all moved at read                     6.168 ms   (at the read rate)
+
+SELL-8-256 kernels of one iteration                                     
+spmv_dot  q = A p, p·q            125.4 MB     3.869 ms     32.4 GB/s
+jacobi_update  x, r, sums           68.8 MB     2.008 ms     34.2 GB/s
+xpby  p = r + beta p                29.5 MB     0.366 ms     80.5 GB/s
+iteration (sum of the three)       223.6 MB     6.244 ms     35.8 GB/s
+  time if all moved at read                     6.535 ms   (at the read rate)

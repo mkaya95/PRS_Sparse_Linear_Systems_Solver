@@ -1,0 +1,38 @@
+Elapsed Time: 10.384s
+    CPU Time: 15.895s
+        Effective Time: 15.895s
+        Spin Time: 0s
+        Overhead Time: 0s
+    Instructions Retired: 111,737,500,000
+    Microarchitecture Usage: 44.6% of Pipeline Slots
+        CPI Rate: 0.599
+    Total Thread Count: 3
+    Paused Time: 1.373s
+
+Top Hotspots
+Function                                                                                                                                                                                                     Module      CPU Time  % of CPU Time(%)
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------  ----------  --------  ----------------
+_ZNK6ssolve16OmpVectorBackend10for_chunksIZNKS0_10sum_chunksIZZNKS_12_GLOBAL__N_113OmpCsrBackendIiLb0EE8spmv_dotEPKdPdENKUlT_E_clISt17integral_constantIiLi8EEEEDaS9_EUlmmE_EEdOS9_EUlmmmE_EEvSF_._omp_fn.0  cg_ic0_rcm    8.864s             55.8%
+_ZNK6ssolve16OmpVectorBackend10for_chunksIZNKS0_4xpbyEPKddPdEUlmmmE_EEvOT_._omp_fn.0                                                                                                                         cg_ic0_rcm    1.462s              9.2%
+row_sum<4, float>                                                                                                                                                                                            cg_ic0_rcm    0.886s              5.6%
+row_sum<4, float>                                                                                                                                                                                            cg_ic0_rcm    0.681s              4.3%
+operator()<std::integral_constant<int, 3> >                                                                                                                                                                  cg_ic0_rcm    0.651s              4.1%
+[Others]                                                                                                                                                                                                     N/A           3.350s             21.1%
+Effective Physical Core Utilization: 13.7% (1.370 out of 10)
+    Effective Logical Core Utilization: 14.7% (1.764 out of 12)
+Collection and Platform Info
+    Application Command Line: taskset "-c" "0,1,3" "build/profile/methods/cg_ic0_rcm" "--matrix" "/home/nottarik/p08/data/thermal2.mtx" "--maxit" "30000" "--threads" "3" 
+    User Name: nottarik
+    Operating System: 7.0.0-43-generic DISTRIB_ID=Ubuntu DISTRIB_RELEASE=24.04 DISTRIB_CODENAME=noble DISTRIB_DESCRIPTION="Ubuntu 24.04.4 LTS"
+    Computer Name: nottarik-t14
+    Result Size: 67.8 MB 
+    Collection start time: 18:01:36 29/11/2026 UTC
+    Collection stop time: 18:01:46 29/11/2026 UTC
+    Collector Type: Event-based sampling driver
+    CPU
+        Name: Intel(R) microarchitecture code named Raptorlake-P
+        Frequency: 2.496 GHz
+        Logical CPU Count: 12
+        Cache Allocation Technology
+            Level 2 capability: not detected
+            Level 3 capability: not detected

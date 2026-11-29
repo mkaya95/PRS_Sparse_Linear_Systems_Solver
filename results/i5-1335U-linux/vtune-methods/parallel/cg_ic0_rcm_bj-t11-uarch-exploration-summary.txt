@@ -1,0 +1,190 @@
+Elapsed Time: 11.427s
+    Clockticks: 267,345,000,000
+        Performance-core (P-core): 80,420,000,000
+        Efficient-core (E-core): 186,925,000,000
+    Instructions Retired: 139,247,500,000
+        Performance-core (P-core): 44,020,000,000
+        Efficient-core (E-core): 95,227,500,000
+    CPI Rate: 1.920
+        Performance-core (P-core): 1.827
+        Efficient-core (E-core): 1.963
+    MUX Reliability: 0.999
+    Performance-core (P-core)
+        Retiring: 17.8% of Pipeline Slots
+            Light Operations: 14.0% of Pipeline Slots
+                FP Arithmetic: 26.2% of uOps
+                    FP x87: 0.0% of uOps
+                    FP Scalar: 21.3% of uOps
+                    FP Vector: 4.9% of uOps
+                        128-bit FP Vector: 0.7% of uOps
+                        256-bit FP Vector: 4.0% of uOps
+                Integer Operations: 0.0% of uOps
+                    128-bit Integer Vector Operations: 0.0% of uOps
+                    256-bit Vector Operations: 0.0% of uOps
+                Memory Operations: 4.6% of Pipeline Slots
+                Fused Instructions: 0.2% of Pipeline Slots
+                Non Fused Branches: 0.3% of Pipeline Slots
+                Other: 0.0% of Pipeline Slots
+                    Nop Instructions: 0.1% of Pipeline Slots
+                    Shuffles_256b: 0.0% of Pipeline Slots
+            Heavy Operations: 3.9% of Pipeline Slots
+                Few Uops Instructions: 3.8% of Pipeline Slots
+                Microcode Sequencer: 0.0% of Pipeline Slots
+                    Assists: 0.0% of Pipeline Slots
+                        Page Faults: 0.0% of Pipeline Slots
+                        FP Assists: 0.0% of Pipeline Slots
+                        AVX Assists: 0.0% of Pipeline Slots
+                    CISC: 0.0% of Pipeline Slots
+        Front-End Bound: 5.2% of Pipeline Slots
+            Front-End Latency: 3.6% of Pipeline Slots
+                ICache Misses: 0.9% of Clockticks
+                    Code L2 Hit: 0.0% of Clockticks
+                    Code L2 Miss: 1.1% of Clockticks
+                ITLB Misses: 0.3% of Clockticks
+                    Code STLB Hit: 0.3% of Clockticks
+                    Code STLB Miss: 0.0% of Clockticks
+                        Code STLB Miss 4K: 0.0% of Clockticks
+                        Code STLB Miss 2M: 0.0% of Clockticks
+                Branch Resteers: 0.7% of Clockticks
+                    Mispredicts Resteers: 0.4% of Clockticks
+                    Clears Resteers: 0.0% of Clockticks
+                    Unknown Branches: 0.3% of Clockticks
+                MS Switches: 0.0% of Clockticks
+                Length Changing Prefixes: 0.0% of Clockticks
+                DSB Switches: 0.1% of Clockticks
+            Front-End Bandwidth: 1.6% of Pipeline Slots
+                Front-End Bandwidth MITE: 0.1% of Pipeline Slots
+                    Decoder-0 Alone: 0.0% of Pipeline Slots
+                Front-End Bandwidth DSB: 1.3% of Pipeline Slots
+                Front-End Bandwidth LSD: 0.3% of Pipeline Slots
+                MS: 0.0% of Pipeline Slots
+                (Info) DSB Coverage: 74.9%
+                (Info) LSD Coverage: 14.4%
+                (Info) DSB Misses: 0.3% of Pipeline Slots
+        Bad Speculation: 2.0% of Pipeline Slots
+            Branch Mispredict: 1.9% of Pipeline Slots
+                Other Mispredicts: 0.0% of Pipeline Slots
+            Machine Clears: 0.1% of Pipeline Slots
+                Other Nukes: 0.1% of Pipeline Slots
+        Back-End Bound: 75.0% of Pipeline Slots
+            Memory Bound: 64.1% of Pipeline Slots
+                L1 Bound: 2.8% of Clockticks
+                    DTLB Overhead: 1.0% of Clockticks
+                        Load STLB Hit: 0.2% of Clockticks
+                        Load STLB Miss: 0.9% of Clockticks
+                            Load STLB Miss 4K: 0.9% of Clockticks
+                            Load STLB Miss 2M: 0.0% of Clockticks
+                            Load STLB Miss 1G: 0.0% of Clockticks
+                    Loads Blocked by Store Forwarding: 0.0% of Clockticks
+                    L1 Latency Dependency: 6.7% of Clockticks
+                    Lock Latency: 0.0% of Clockticks
+                    Split Loads: 2.2% of Clockticks
+                    FB Full: 9.1% of Clockticks
+                L2 Bound: 0.6% of Clockticks
+                    L2 Hit Latency: 12.0% of Clockticks
+                L3 Bound: 20.8% of Clockticks
+                    Contested Accesses: 0.0% of Clockticks
+                    Data Sharing: 0.1% of Clockticks
+                    L3 Latency: 0.0% of Clockticks
+                    SQ Full: 52.0% of Clockticks
+                DRAM Bound: 48.9% of Clockticks
+                    Memory Bandwidth: 94.3% of Clockticks
+                    Memory Latency: 5.1% of Clockticks
+                Store Bound: 0.3% of Clockticks
+                    Store Latency: 4.8% of Clockticks
+                    False Sharing: 0.0% of Clockticks
+                    Split Stores: 0.0%
+                    Streaming Stores: 0.0% of Clockticks
+                    DTLB Store Overhead: 0.4% of Clockticks
+                        Store STLB Hit: 0.1% of Clockticks
+                        Store STLB Miss: 0.3% of Clockticks
+                            Store STLB Miss 4K: 0.0% of Clockticks
+                            Store STLB Miss 2M: 0.0% of Clockticks
+                            Store STLB Miss 1G: 0.0% of Clockticks
+            Core Bound: 10.9% of Pipeline Slots
+                Divider: 0.0% of Clockticks
+                    FP Divider: 0.0% of Clockticks
+                    INT Divider: 0.0% of Clockticks
+                Serializing Operations: 0.8% of Clockticks
+                    Slow Pause: 0.0% of Clockticks
+                    C01 Wait: 0.0% of Clockticks
+                    C02 Wait: 0.0% of Clockticks
+                    Memory Fence: 0.0% of Clockticks
+                Port Utilization: 9.3% of Clockticks
+                    Cycles of 0 Ports Utilized: 0.0% of Clockticks
+                        Mixing Vectors: 0.0% of Clockticks
+                    Cycles of 1 Port Utilized: 7.5% of Clockticks
+                    Cycles of 2 Ports Utilized: 5.7% of Clockticks
+                    Cycles of 3+ Ports Utilized: 12.2% of Clockticks
+                        ALU Operation Utilization: 13.3% of Clockticks
+                            Port 0: 18.0% of Clockticks
+                            Port 1: 17.4% of Clockticks
+                            Port 6: 10.5% of Clockticks
+                        Load Operation Utilization: 12.8% of Clockticks
+                        Store Operation Utilization: 2.7% of Clockticks
+                    Vector Capacity Usage (FPU): 18.7%
+    Efficient-core (E-core)
+        Retiring: 19.1% of Pipeline Slots
+            Arith Ops: 14.0% of Pipeline Slots
+                Non Divider: 14.0% of Pipeline Slots
+                FP Divide: 0.0% of Pipeline Slots
+                Int Divider: 0.0% of Pipeline Slots
+            Mem Ops: 5.1% of Pipeline Slots
+                Loads: 4.5% of Pipeline Slots
+                Stores: 0.7% of Pipeline Slots
+        Front-End Bound: 14.3% of Pipeline Slots
+            IFetch Latency: 0.6% of Pipeline Slots
+                ICache Misses: 0.4% of Pipeline Slots
+                ITLB Misses: 0.1% of Pipeline Slots
+                BACLEARS: 0.0% of Pipeline Slots
+                Branch Resteers: 0.0% of Pipeline Slots
+            IFetch Bandwidth: 13.7% of Pipeline Slots
+                Cisc: 11.2% of Pipeline Slots
+                Decode: 1.2% of Pipeline Slots
+                Pre-Decode Wrong: 0.0% of Pipeline Slots
+                Front-End Other: 0.1% of Pipeline Slots
+        Bad Speculation: 3.8% of Pipeline Slots
+            Branch Mispredict: 3.6% of Pipeline Slots
+            Machine Clears: 0.2% of Pipeline Slots
+                Ucode_Assist: 0.0% of Pipeline Slots
+                Machine_Restart: 0.0% of Pipeline Slots
+        Back-End Bound: 62.7% of Pipeline Slots
+            Memory Subsystem Bound: 29.3% of Clockticks
+                L2 Bound: 2.7% of Clockticks
+                L2 Miss: 26.6% of Clockticks
+                    L3 Bound: 0.2% of Clockticks
+                    Memory Bound: 26.4% of Clockticks
+            Core Bound: 33.4% of Pipeline Slots
+                Serializing Operations: 0.4% of Pipeline Slots
+                    Pause: 0.4% of Pipeline Slots
+                    TPause: 0.0% of Pipeline Slots
+                L1 Bound: 0.2% of Clockticks
+                RB Bound: 0.7% of Pipeline Slots
+                Store Bound: 0.2% of Pipeline Slots
+                Execution Bound: 31.5% of Pipeline Slots
+                Allocation Bound: 0.5% of Pipeline Slots
+                    Allocation Restriction: 0.5% of Pipeline Slots
+        Info Metrics
+            Stores Bound: 0.002
+            Load Bound: 0.295
+    Average CPU Frequency: 2.775 GHz
+    Total Thread Count: 11
+    Paused Time: 1.260s
+Effective Physical Core Utilization: 76.0% (7.600 out of 10)
+    Effective Logical Core Utilization: 79.0% (9.475 out of 12)
+Collection and Platform Info
+    Application Command Line: taskset "-c" "0,1,3,4,5,6,7,8,9,10,11" "build/profile/methods/cg_ic0_rcm_bj" "--matrix" "/home/nottarik/p08/data/thermal2.mtx" "--maxit" "30000" "--threads" "11" "--blocks" "11" 
+    User Name: nottarik
+    Operating System: 7.0.0-43-generic DISTRIB_ID=Ubuntu DISTRIB_RELEASE=24.04 DISTRIB_CODENAME=noble DISTRIB_DESCRIPTION="Ubuntu 24.04.4 LTS"
+    Computer Name: nottarik-t14
+    Result Size: 553.9 MB 
+    Collection start time: 18:04:54 29/11/2026 UTC
+    Collection stop time: 18:05:05 29/11/2026 UTC
+    Collector Type: Event-based sampling driver
+    CPU
+        Name: Intel(R) microarchitecture code named Raptorlake-P
+        Frequency: 2.496 GHz
+        Logical CPU Count: 12
+        Cache Allocation Technology
+            Level 2 capability: not detected
+            Level 3 capability: not detected

@@ -1,0 +1,54 @@
+cg_ic0_rcm_bj    2P      2 threads blocks 2: 10.709 ms, 815 iterations
+cg_ic0_rcm_bj    2P      2 threads blocks 4: 10.829 ms, 689 iterations
+cg_ic0_rcm_bj    2P      2 threads blocks 8: 11.038 ms, 665 iterations
+cg_ic0_rcm_bj    2P      2 threads blocks 16: 10.911 ms, 687 iterations
+cg_ic0_rcm_bj    2P      2 threads blocks 32: 10.775 ms, 785 iterations
+cg_ic0_bj        2P      2 threads blocks 2: 12.821 ms, 1117 iterations
+cg_ic0_bj        2P      2 threads blocks 4: 12.213 ms, 1185 iterations
+cg_ic0_bj        2P      2 threads blocks 8: 12.258 ms, 1007 iterations
+cg_ic0_bj        2P      2 threads blocks 16: 12.164 ms, 1263 iterations
+cg_ic0_bj        2P      2 threads blocks 32: 11.996 ms, 1304 iterations
+cg_ic_fixed_bj   2P      2 threads blocks 2: 12.635 ms, 1100 iterations
+cg_ic_fixed_bj   2P      2 threads blocks 4: 12.361 ms, 1172 iterations
+cg_ic_fixed_bj   2P      2 threads blocks 8: 12.284 ms, 1000 iterations
+cg_ic_fixed_bj   2P      2 threads blocks 16: 12.249 ms, 1248 iterations
+cg_ic_fixed_bj   2P      2 threads blocks 32: 11.960 ms, 1290 iterations
+cg_sgs_bj        2P      2 threads blocks 2: 12.310 ms, 1399 iterations
+cg_sgs_bj        2P      2 threads blocks 4: 12.149 ms, 1224 iterations
+cg_sgs_bj        2P      2 threads blocks 8: 12.063 ms, 1217 iterations
+cg_sgs_bj        2P      2 threads blocks 16: 12.206 ms, 1269 iterations
+cg_sgs_bj        2P      2 threads blocks 32: 11.989 ms, 1363 iterations
+cg_ic0_rcm_bj    P+E    10 threads blocks 10: 10.871 ms, 900 iterations
+cg_ic0_rcm_bj    P+E    10 threads blocks 20: 10.711 ms, 936 iterations
+cg_ic0_rcm_bj    P+E    10 threads blocks 40: 10.489 ms, 956 iterations
+cg_ic0_rcm_bj    P+E    10 threads blocks 80: 9.936 ms, 1026 iterations
+cg_ic0_bj        P+E    10 threads blocks 10: 12.026 ms, 1227 iterations
+cg_ic0_bj        P+E    10 threads blocks 20: 11.771 ms, 1296 iterations
+cg_ic0_bj        P+E    10 threads blocks 40: 11.122 ms, 1234 iterations
+cg_ic0_bj        P+E    10 threads blocks 80: 10.560 ms, 1544 iterations
+cg_ic_fixed_bj   P+E    10 threads blocks 10: 12.084 ms, 1210 iterations
+cg_ic_fixed_bj   P+E    10 threads blocks 20: 11.807 ms, 1270 iterations
+cg_ic_fixed_bj   P+E    10 threads blocks 40: 11.147 ms, 1231 iterations
+cg_ic_fixed_bj   P+E    10 threads blocks 80: 10.631 ms, 1535 iterations
+cg_sgs_bj        P+E    10 threads blocks 10: 12.021 ms, 1258 iterations
+cg_sgs_bj        P+E    10 threads blocks 20: 11.773 ms, 1401 iterations
+cg_sgs_bj        P+E    10 threads blocks 40: 11.108 ms, 1300 iterations
+cg_sgs_bj        P+E    10 threads blocks 80: 10.588 ms, 1520 iterations
+cg_jacobi        seq     1 threads: 8.897 ms, 2347 iterations
+cg_jacobi        2P+HT   3 threads: 6.499 ms, 2346 iterations
+cg_jacobi        P+E    10 threads: 6.867 ms, 2346 iterations
+cg_sgs           seq     1 threads: 17.339 ms, 992 iterations
+cg_sgs           2P+HT   3 threads: 14.835 ms, 992 iterations
+cg_sgs           P+E    10 threads: 15.364 ms, 992 iterations
+cg_ic            seq     1 threads: 17.449 ms, 1524 iterations
+cg_ic            2P+HT   3 threads: 14.954 ms, 1524 iterations
+cg_ic            P+E    10 threads: 15.445 ms, 1524 iterations
+cg_ic_fixed      seq     1 threads: 17.639 ms, 1299 iterations
+cg_ic_fixed      2P+HT   3 threads: 15.045 ms, 1297 iterations
+cg_ic_fixed      P+E    10 threads: 15.575 ms, 1297 iterations
+cg_ic0           seq     1 threads: 17.490 ms, 927 iterations
+cg_ic0           2P+HT   3 threads: 14.919 ms, 927 iterations
+cg_ic0           P+E    10 threads: 15.433 ms, 927 iterations
+cg_ic0_rcm       seq     1 threads: 13.742 ms, 751 iterations
+cg_ic0_rcm       2P+HT   3 threads: 12.168 ms, 750 iterations
+cg_ic0_rcm       P+E    10 threads: 12.701 ms, 750 iterations

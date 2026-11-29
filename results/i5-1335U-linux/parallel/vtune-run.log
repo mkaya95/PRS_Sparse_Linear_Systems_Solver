@@ -1,0 +1,16 @@
+== cg_jacobi-t3: hotspots
+== cg_jacobi-t3: uarch-exploration
+== cg_jacobi-t3: memory-access
+== cg_jacobi-t11: hotspots
+== cg_jacobi-t11: uarch-exploration
+== cg_jacobi-t11: memory-access
+== cg_ic0_rcm-t3: hotspots
+== cg_ic0_rcm-t3: uarch-exploration
+== cg_ic0_rcm-t3: memory-access
+== cg_ic0_rcm_bj-t3: hotspots
+== cg_ic0_rcm_bj-t3: uarch-exploration
+== cg_ic0_rcm_bj-t3: memory-access
+== cg_ic0_rcm_bj-t11: hotspots
+== cg_ic0_rcm_bj-t11: uarch-exploration
+== cg_ic0_rcm_bj-t11: memory-access
+/dev/nvme0n1p5   49G   34G   13G  73% /
