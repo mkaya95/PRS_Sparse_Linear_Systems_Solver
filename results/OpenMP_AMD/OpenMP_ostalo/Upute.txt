@@ -1,0 +1,1 @@
+Raspakujte cijeli ZIP i otvorite index.html u pregledniku. Odaberite CPU snimci i Pokreni za reprodukciju mjerenja. Svi grafovi su dostupni i u PDF-u te zasebno kao PNG. Metodologija i izvori su na dnu preglednika.
