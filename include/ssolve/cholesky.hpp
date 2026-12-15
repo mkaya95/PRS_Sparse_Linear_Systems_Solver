@@ -25,13 +25,20 @@ namespace ssolve {
 enum class FactorKind { Auto, Simple, Multifrontal };
 const char* to_string(FactorKind kind);
 
+// How the rows are ordered to keep L sparse. Auto starts with MinimumDegree, which is fast. If the factorization
+// would then still take much longer than the ordering, it also tries NestedDissection and keeps the better one.
+enum class OrderingKind { Auto, MinimumDegree, NestedDissection };
+const char* to_string(OrderingKind kind);
+
 struct CholeskyOptions {
   FactorKind kind = FactorKind::Auto;
   bool parallel = false;
+  OrderingKind ordering = OrderingKind::Auto;
 };
 
 struct CholeskyStats {
   FactorKind kind = FactorKind::Auto;  // the one used
+  OrderingKind ordering = OrderingKind::Auto;  // the one used
   std::int64_t nnz_l = 0;              // entries of L, without the zeros that blocks store
   double flops = 0.0;                  // real operations of the factorization: Σ (column count)², 4 times that if complex
   Index supernodes = 0;                // 0 for Simple

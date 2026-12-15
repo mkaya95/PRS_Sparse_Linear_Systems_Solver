@@ -3,9 +3,11 @@
 #include <string>
 #include <utility>
 
+#include "amd_order.hpp"
+#include "graph.hpp"
 #include "multifrontal.hpp"
+#include "nested_dissection.hpp"
 #include "simple_factor.hpp"
-#include "ssolve/amd_order.hpp"
 #include "ssolve/timer.hpp"
 #include "symbolic.hpp"
 
@@ -17,10 +19,31 @@ namespace {
 // (Y. Chen et al., ACM TOMS 35(3), 2008).
 constexpr double kBlocksPayOff = 40.0;
 
-std::vector<Index> inverse(const std::vector<Index>& order) {
-  std::vector<Index> to(order.size());
-  for (std::size_t k = 0; k < order.size(); ++k) to[order[k]] = static_cast<Index>(k);
-  return to;
+// Nested dissection takes as long as this many multiply-adds per entry of the graph. Measured: both grow with the
+// clock rate, so the ratio changes little from one processor to another. It is tried if the factorization takes
+// at least twice that.
+constexpr double kDissectionCost = 2e4;
+
+cholesky::Elimination best_elimination(const cholesky::Graph& graph, bool is_complex, int threads,
+                                       OrderingKind& ordering) {
+  using namespace cholesky;
+  Elimination best;
+  if (ordering != OrderingKind::NestedDissection) {
+    best = eliminate(graph, amd_order(graph));
+    const double work = is_complex ? 4.0 * best.squares : best.squares;
+    if (ordering == OrderingKind::MinimumDegree ||
+        work < 2.0 * kDissectionCost * static_cast<double>(graph.entries())) {
+      ordering = OrderingKind::MinimumDegree;
+      return best;
+    }
+  }
+  Elimination dissected = eliminate(graph, nested_dissection_order(graph, threads));
+  if (ordering == OrderingKind::Auto && best.squares <= dissected.squares) {
+    ordering = OrderingKind::MinimumDegree;
+    return best;
+  }
+  ordering = OrderingKind::NestedDissection;
+  return dissected;
 }
 
 }  // namespace
@@ -33,6 +56,18 @@ const char* to_string(FactorKind kind) {
       return "simple";
     case FactorKind::Multifrontal:
       return "multifrontal";
+  }
+  return "unknown";
+}
+
+const char* to_string(OrderingKind kind) {
+  switch (kind) {
+    case OrderingKind::Auto:
+      return "auto";
+    case OrderingKind::MinimumDegree:
+      return "minimum-degree";
+    case OrderingKind::NestedDissection:
+      return "nested-dissection";
   }
   return "unknown";
 }
@@ -73,48 +108,32 @@ void Cholesky<Scalar>::analyze(const LowerCsc<Scalar>& a, const CholeskyOptions&
   const int threads = options.parallel ? max_threads() : 1;
 
   const double start = wall_seconds();
-  s.order = amd_order(a.n, a.col_ptr.data(), a.row.data());
+  const CompressedGraph compressed = compress(graph_of(a.n, a.col_ptr.data(), a.row.data(), threads), threads);
+  CholeskyStats& stats = s.stats;
+  stats.ordering = options.ordering;
+  const Elimination steps =
+      best_elimination(compressed.graph, sizeof(Scalar) == sizeof(Complex), threads, stats.ordering);
   const double ordered = wall_seconds();
 
-  // Renumber in a postorder of the elimination tree. The fill stays the same and subtrees become contiguous.
-  std::vector<Index> parent;
-  {
-    const std::vector<Index> tree = elimination_tree(
-        permute_triangle(a.n, a.col_ptr.data(), a.row.data(), inverse(s.order), Triangle::Upper));
-    const std::vector<Index> post = postorder(tree);
-    const std::vector<Index> position = inverse(post);
-    std::vector<Index> order(post.size());
-    parent.resize(post.size());
-    for (std::size_t k = 0; k < post.size(); ++k) {
-      order[k] = s.order[post[k]];
-      parent[k] = tree[post[k]] < 0 ? -1 : position[tree[post[k]]];
-    }
-    s.order = std::move(order);
-  }
+  RowElimination rows = by_rows(compressed, steps);
+  s.order = std::move(rows.order);
   const std::vector<Index> new_index = inverse(s.order);
-  PermutedTriangle upper = permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Upper);
-  const std::vector<Index> count = column_counts(upper, parent);
 
-  CholeskyStats& stats = s.stats;
-  double squares = 0.0;
-  for (const Index c : count) {
-    stats.nnz_l += c;
-    squares += static_cast<double>(c) * c;
-  }
-  stats.flops = sizeof(Scalar) == sizeof(Complex) ? 4.0 * squares : squares;
+  stats.nnz_l = static_cast<std::int64_t>(steps.entries);
+  stats.flops = sizeof(Scalar) == sizeof(Complex) ? 4.0 * steps.squares : steps.squares;
   stats.kind = options.kind;
   if (stats.kind == FactorKind::Auto) {
-    stats.kind = squares >= kBlocksPayOff * static_cast<double>(stats.nnz_l) ? FactorKind::Multifrontal
-                                                                           : FactorKind::Simple;
+    stats.kind = steps.squares >= kBlocksPayOff * steps.entries ? FactorKind::Multifrontal : FactorKind::Simple;
   }
   if (stats.kind == FactorKind::Simple) {
-    s.simple.analyze(std::move(upper), std::move(parent), count);
+    s.simple.analyze(permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Upper, threads),
+                     std::move(rows.parent), rows.count);
     stats.factor_bytes = s.simple.bytes();
     stats.peak_bytes = stats.factor_bytes + s.nnz * 12;
   } else {
-    upper = {};
-    s.multifrontal.analyze(permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower), parent,
-                           count, threads);
+    s.multifrontal.analyze(
+        find_supernodes(compressed.graph, steps),
+        permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower, threads), threads);
     stats.supernodes = s.multifrontal.supernodes();
     stats.factor_bytes = s.multifrontal.factor_bytes();
     stats.peak_bytes = s.multifrontal.peak_bytes();

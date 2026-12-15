@@ -147,9 +147,9 @@ void plan(const LowerCsc<Scalar>& a, const std::string& solver_name) {
   Cholesky<Scalar> solver;
   solver.analyze(a, {FactorKind::Auto, max_threads() > 1});
   const CholeskyStats& stats = solver.stats();
-  std::printf("n=%d\nnnz=%lld\nscalar=%s\nkind=%s\nnnz_l=%lld\nflops=%.6g\npeak_bytes=%lld\ninput_mb=%.1f\n", a.n,
+  std::printf("n=%d\nnnz=%lld\nscalar=%s\nkind=%s\nordering=%s\nnnz_l=%lld\nflops=%.6g\npeak_bytes=%lld\ninput_mb=%.1f\n", a.n,
               static_cast<long long>(a.nnz_full()), sizeof(Scalar) == sizeof(Complex) ? "complex" : "real",
-              to_string(stats.kind), static_cast<long long>(stats.nnz_l), stats.flops,
+              to_string(stats.kind), to_string(stats.ordering), static_cast<long long>(stats.nnz_l), stats.flops,
               static_cast<long long>(stats.peak_bytes), peak_megabytes());
 }
 

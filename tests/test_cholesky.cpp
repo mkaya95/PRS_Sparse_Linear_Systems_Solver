@@ -238,4 +238,35 @@ TEST(auto_uses_blocks_only_when_the_factor_fills_in) {
   CHECK(solver.stats().peak_bytes > solver.stats().factor_bytes);
 }
 
+TEST(every_ordering_solves_the_system) {
+  const LowerCsc<double> a = lower_from_csr(make_stencil(Stencil::Point27, 16));
+  const std::vector<double> exact(static_cast<std::size_t>(a.n), 1.0);
+  std::vector<double> b(exact.size()), x(exact.size());
+  multiply(a, exact.data(), b.data());
+  for (const OrderingKind ordering : {OrderingKind::MinimumDegree, OrderingKind::NestedDissection}) {
+    Cholesky<double> solver;
+    solver.analyze(a, {FactorKind::Auto, false, ordering});
+    CHECK(solver.stats().ordering == ordering);
+    solver.factorize(a);
+    solver.solve(b.data(), x.data());
+    CHECK(relative_residual(a, b.data(), x.data()) < 1e-13);
+  }
+  CHECK_EQ(std::string(to_string(OrderingKind::NestedDissection)), std::string("nested-dissection"));
+}
+
+TEST(auto_tries_nested_dissection_only_for_expensive_factorizations) {
+  const auto analyzed = [](const LowerCsc<double>& a, OrderingKind ordering) {
+    Cholesky<double> solver;
+    solver.analyze(a, {FactorKind::Auto, false, ordering});
+    return solver.stats();
+  };
+  const LowerCsc<double> plane = lower_from_csr(make_stencil(Stencil::Poisson2D, 60));
+  CHECK(analyzed(plane, OrderingKind::Auto).ordering == OrderingKind::MinimumDegree);
+  const LowerCsc<double> cube = lower_from_csr(make_stencil(Stencil::Point27, 44));
+  const CholeskyStats best = analyzed(cube, OrderingKind::Auto);
+  CHECK(best.ordering == OrderingKind::NestedDissection);
+  CHECK_EQ(best.flops, analyzed(cube, OrderingKind::NestedDissection).flops);
+  CHECK(best.flops < 0.8 * analyzed(cube, OrderingKind::MinimumDegree).flops);
+}
+
 TEST_MAIN()

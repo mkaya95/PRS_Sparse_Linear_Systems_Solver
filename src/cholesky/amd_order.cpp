@@ -14,12 +14,15 @@
 //   - indistinguishable variables: two variables with equal lists stay equal, so they become one
 //     "supervariable" with a weight. They are found by comparing variables with equal hashes;
 //   - mass elimination: a variable left with no neighbours outside L(p) can be eliminated with p.
-#include "ssolve/amd_order.hpp"
+#include "amd_order.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
-namespace ssolve {
+#include "symbolic.hpp"
+
+namespace ssolve::cholesky {
 
 namespace {
 
@@ -27,63 +30,63 @@ constexpr Index kNone = -1;
 
 class MinimumDegree {
  public:
-  MinimumDegree(Index n, const std::int64_t* col_ptr, const Index* row)
-      : n_(n), start_(n), length_(n, 0), elements_(n, 0), weight_(n, 1), degree_(n, 0), seen_(n, 1),
-        bucket_(static_cast<std::size_t>(n) + 1, kNone), next_(n, kNone), previous_(n, kNone), hash_head_(n, kNone),
-        member_next_(n, kNone), member_last_(n), is_list_owner_(n, 1) {
-    build_lists(col_ptr, row);
-    for (Index i = 0; i < n; ++i) member_last_[i] = i;
-  }
+  explicit MinimumDegree(const Graph& graph)
+      : MinimumDegree(graph, graph.size(), std::accumulate(graph.weight.begin(), graph.weight.end(), Index{0})) {}
 
   std::vector<Index> run() {
     set_dense_rows_aside();
-    std::vector<Index> order;
-    order.reserve(static_cast<std::size_t>(n_));
+    std::vector<Index> pivots;
     while (eliminated_ < active_) {
       const Index pivot = take_smallest_degree();
       eliminate(pivot);
-      for (Index i = pivot; i != kNone; i = member_next_[i]) order.push_back(i);
+      pivots.push_back(pivot);
+    }
+    // An element absorbed by a later pivot has all its remaining variables in that pivot's element. So it only
+    // has to come before it, and any order that keeps children before parents in this tree has the same fill.
+    std::vector<Index> step(static_cast<std::size_t>(n_), kNone), parent(pivots.size());
+    for (std::size_t k = 0; k < pivots.size(); ++k) step[pivots[k]] = static_cast<Index>(k);
+    for (std::size_t k = 0; k < pivots.size(); ++k) {
+      const Index into = absorbed_by_[pivots[k]];
+      parent[k] = into == kNone ? kNone : step[into];
+    }
+    std::vector<Index> order;
+    order.reserve(static_cast<std::size_t>(n_));
+    for (const Index k : postorder(parent)) {
+      for (Index i = pivots[k]; i != kNone; i = member_next_[i]) order.push_back(i);
     }
     order.insert(order.end(), dense_.begin(), dense_.end());
     return order;
   }
 
  private:
-  void build_lists(const std::int64_t* col_ptr, const Index* row) {
-    for (Index j = 0; j < n_; ++j) {
-      for (std::int64_t k = col_ptr[j]; k < col_ptr[j + 1]; ++k) {
-        if (row[k] == j) continue;
-        ++length_[j];
-        ++length_[row[k]];
-      }
-    }
-    std::int64_t total = 0;
-    for (Index i = 0; i < n_; ++i) {
-      start_[i] = total;
-      total += length_[i];
-      degree_[i] = length_[i];
-    }
+  MinimumDegree(const Graph& graph, Index n, Index rows)
+      : n_(n), rows_(rows), start_(graph.ptr.begin(), graph.ptr.end() - 1), length_(n, 0), elements_(n, 0),
+        weight_(graph.weight), degree_(n, 0), seen_(n, 1), bucket_(static_cast<std::size_t>(rows) + 1, kNone),
+        next_(n, kNone), previous_(n, kNone), hash_head_(n, kNone), member_next_(n, kNone), member_last_(n),
+        is_list_owner_(n, 1), absorbed_by_(n, kNone) {
     // A new element needs up to n free entries, and the live lists never outgrow the original ones: each new
     // element replaces lists at least as long. So n spare entries always suffice after compacting, and some
     // more keep compactions rare.
+    const std::int64_t total = graph.entries();
+    lists_.reserve(static_cast<std::size_t>(total + total / 5 + n_ + 1));
+    lists_ = graph.adj;
     lists_.resize(static_cast<std::size_t>(total + total / 5 + n_ + 1));
     free_ = total;
-    std::vector<std::int64_t> fill(start_);
-    for (Index j = 0; j < n_; ++j) {
-      for (std::int64_t k = col_ptr[j]; k < col_ptr[j + 1]; ++k) {
-        if (row[k] == j) continue;
-        lists_[fill[j]++] = row[k];
-        lists_[fill[row[k]]++] = j;
-      }
+    for (Index i = 0; i < n_; ++i) {
+      length_[i] = static_cast<Index>(graph.ptr[i + 1] - graph.ptr[i]);
+      for (std::int64_t k = graph.ptr[i]; k < graph.ptr[i + 1]; ++k) degree_[i] += weight_[graph.adj[k]];
+      member_last_[i] = i;
     }
   }
 
   // A row connected to a large part of the matrix slows every step down and changes little in the order, so
   // it goes last, as the paper suggests.
   void set_dense_rows_aside() {
-    const double limit = std::max(16.0, 10.0 * std::sqrt(static_cast<double>(n_)));
+    const double limit = std::max(16.0, 10.0 * std::sqrt(static_cast<double>(rows_)));
+    active_ = rows_;
     for (Index i = 0; i < n_; ++i) {
-      if (length_[i] > limit) {
+      if (degree_[i] > limit) {
+        active_ -= weight_[i];
         weight_[i] = 0;
         is_list_owner_[i] = 0;
         dense_.push_back(i);
@@ -91,7 +94,6 @@ class MinimumDegree {
         link(i);
       }
     }
-    active_ = n_ - static_cast<Index>(dense_.size());
   }
 
   // Variables of equal degree form a doubly linked list.
@@ -126,9 +128,10 @@ class MinimumDegree {
     is_list_owner_[i] = 0;
   }
 
-  void absorb_element(Index e) {
+  void absorb_element(Index e, Index pivot) {
     is_list_owner_[e] = 0;
     seen_[e] = 0;
+    absorbed_by_[e] = pivot;
   }
 
   // Moves the live lists to the front. The first entry of each is swapped with a negative marker naming its
@@ -172,14 +175,15 @@ class MinimumDegree {
       for (std::int64_t k = to; k < end; ++k) collect(lists_[k], to);
       length_[pivot] = static_cast<Index>(to - start_[pivot]);
     } else {
-      if (free_ + (active_ - eliminated_) > static_cast<std::int64_t>(lists_.size())) compact();
+      const Index longest = std::min(n_, active_ - eliminated_);  // that L(pivot) can be
+      if (free_ + longest > static_cast<std::int64_t>(lists_.size())) compact();
       const std::int64_t first = free_;
       std::int64_t to = first;
       const std::int64_t own = start_[pivot];
       for (std::int64_t k = own; k < own + elements_[pivot]; ++k) {
         const Index e = lists_[k];
         for (std::int64_t m = start_[e]; m < start_[e] + length_[e]; ++m) collect(lists_[m], to);
-        absorb_element(e);
+        absorb_element(e, pivot);
       }
       for (std::int64_t k = own + elements_[pivot]; k < own + length_[pivot]; ++k) collect(lists_[k], to);
       start_[pivot] = first;
@@ -220,7 +224,7 @@ class MinimumDegree {
       if (seen_[e] == 0) continue;
       const std::int64_t beyond = seen_[e] - stamp_;
       if (beyond == 0) {
-        absorb_element(e);  // L(e) lies inside L(pivot)
+        absorb_element(e, pivot);  // L(e) lies inside L(pivot)
         continue;
       }
       outside += beyond;
@@ -291,7 +295,7 @@ class MinimumDegree {
 
     measure_neighbours(first, last);
     for (std::int64_t k = first; k < last; ++k) update_variable(lists_[k], pivot);
-    stamp_ += static_cast<std::int64_t>(n_) + 1;  // above every value measure_neighbours can have left
+    stamp_ += static_cast<std::int64_t>(rows_) + 1;  // above every value measure_neighbours can have left
     for (std::int64_t k = first; k < last; ++k) {
       const Index i = lists_[k];
       if (weight_[i] < 0 && hash_head_[previous_[i]] != kNone) merge_equal_variables(previous_[i]);
@@ -313,10 +317,11 @@ class MinimumDegree {
     degree_[pivot] = element_weight_;
     weight_[pivot] = 0;
     if (grew_) free_ = to;
-    if (to == first) absorb_element(pivot);
+    if (to == first) absorb_element(pivot, kNone);  // nothing is left next to it
   }
 
-  Index n_;
+  Index n_;                          // vertices
+  Index rows_;                       // the sum of their weights
   std::vector<Index> lists_;
   std::int64_t free_ = 0;            // first unused entry of lists_
   std::vector<std::int64_t> start_;
@@ -330,6 +335,7 @@ class MinimumDegree {
   std::vector<Index> hash_head_;
   std::vector<Index> member_next_, member_last_;  // the rows each variable stands for
   std::vector<char> is_list_owner_;
+  std::vector<Index> absorbed_by_;   // of an element: the pivot
   std::vector<Index> dense_;
   Index active_ = 0;                 // rows that are not dense
   Index eliminated_ = 0;
@@ -340,9 +346,9 @@ class MinimumDegree {
 
 }  // namespace
 
-std::vector<Index> amd_order(Index n, const std::int64_t* col_ptr, const Index* row) {
-  if (n <= 0) return {};
-  return MinimumDegree(n, col_ptr, row).run();
+std::vector<Index> amd_order(const Graph& graph) {
+  if (graph.size() == 0) return {};
+  return MinimumDegree(graph).run();
 }
 
-}  // namespace ssolve
+}  // namespace ssolve::cholesky

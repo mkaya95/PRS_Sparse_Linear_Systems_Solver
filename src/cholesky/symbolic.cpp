@@ -1,47 +1,25 @@
 #include "symbolic.hpp"
 
 #include <algorithm>
+#include <utility>
+
+#include "parallel_buckets.hpp"
 
 namespace ssolve::cholesky {
 
 namespace {
+
 constexpr Index kNone = -1;
-}
 
-PermutedTriangle permute_triangle(Index n, const std::int64_t* col_ptr, const Index* row,
-                                  const std::vector<Index>& new_index, Triangle triangle) {
-  PermutedTriangle out;
-  out.ptr.assign(static_cast<std::size_t>(n) + 1, 0);
-  const bool upper = triangle == Triangle::Upper;
-  const auto column_of = [upper](Index r, Index c) { return upper ? std::max(r, c) : std::min(r, c); };
-  for (Index j = 0; j < n; ++j) {
-    for (std::int64_t k = col_ptr[j]; k < col_ptr[j + 1]; ++k) {
-      ++out.ptr[static_cast<std::size_t>(column_of(new_index[row[k]], new_index[j])) + 1];
-    }
-  }
-  for (Index j = 0; j < n; ++j) out.ptr[j + 1] += out.ptr[j];
-  out.index.resize(static_cast<std::size_t>(out.ptr[n]));
-  out.source.resize(static_cast<std::size_t>(out.ptr[n]));
-  std::vector<std::int64_t> fill(out.ptr.begin(), out.ptr.end() - 1);
-  for (Index j = 0; j < n; ++j) {
-    for (std::int64_t k = col_ptr[j]; k < col_ptr[j + 1]; ++k) {
-      const Index r = new_index[row[k]], c = new_index[j];
-      const std::int64_t to = fill[column_of(r, c)]++;
-      out.index[to] = upper ? std::min(r, c) : std::max(r, c);
-      // A(row, j) sits at (r, c). If that is in the other triangle, the wanted entry is its conjugate.
-      out.source[to] = (upper ? r <= c : r >= c) ? k : -k - 1;
-    }
-  }
-  return out;
-}
-
-std::vector<Index> elimination_tree(const PermutedTriangle& upper) {
-  const Index n = static_cast<Index>(upper.ptr.size()) - 1;
+std::vector<Index> elimination_tree(const Graph& graph, const std::vector<Index>& order,
+                                    const std::vector<Index>& position) {
+  const Index n = graph.size();
   std::vector<Index> parent(static_cast<std::size_t>(n), kNone);
   std::vector<Index> shortcut(static_cast<std::size_t>(n), kNone);  // an ancestor, to skip walked paths
   for (Index k = 0; k < n; ++k) {
-    for (std::int64_t p = upper.ptr[k]; p < upper.ptr[k + 1]; ++p) {
-      Index i = upper.index[p];
+    const Index v = order[k];
+    for (std::int64_t p = graph.ptr[v]; p < graph.ptr[v + 1]; ++p) {
+      Index i = position[graph.adj[p]];
       while (i != kNone && i < k) {
         const Index up = shortcut[i];
         shortcut[i] = k;
@@ -53,21 +31,54 @@ std::vector<Index> elimination_tree(const PermutedTriangle& upper) {
   return parent;
 }
 
-std::vector<Index> column_counts(const PermutedTriangle& upper, const std::vector<Index>& parent) {
-  const Index n = static_cast<Index>(parent.size());
-  std::vector<Index> count(static_cast<std::size_t>(n), 1), visited(static_cast<std::size_t>(n), kNone);
-  // Row k of L holds exactly the nodes on the tree paths from the entries of row k of A up to k.
-  for (Index k = 0; k < n; ++k) {
-    visited[k] = k;
-    for (std::int64_t p = upper.ptr[k]; p < upper.ptr[k + 1]; ++p) {
-      for (Index i = upper.index[p]; visited[i] != k; i = parent[i]) {
-        visited[i] = k;
-        ++count[i];
-      }
+// The entries of every column, without visiting them (J. Gilbert, E. Ng, B. Peyton, SIAM J. Matrix Anal. Appl.
+// 15(4), 1994). Row i of L holds the steps of a subtree: the paths from the entries of row i of A up to i. So
+// column j has as many entries as there are subtrees through j. Here each subtree adds its weight at its leaves
+// and takes it away where two of its branches meet and above its root. The sum over the descendants of j is
+// then the number of subtrees through j.
+std::vector<Index> column_counts(const Graph& graph, const std::vector<Index>& order,
+                                 const std::vector<Index>& position, const std::vector<Index>& parent) {
+  const Index n = graph.size();
+  const std::size_t size = static_cast<std::size_t>(n);
+  std::vector<std::int64_t> sum(size, 0);
+  std::vector<Index> first(size);                  // the first descendant of j in the postorder
+  std::vector<Index> last_leaf(size, kNone);       // of the subtree of row i, so far
+  std::vector<Index> above(size);                  // towards the root of the part of the tree visited so far
+  for (Index j = 0; j < n; ++j) first[j] = above[j] = j;
+  for (Index j = 0; j < n; ++j) {
+    if (parent[j] != kNone) first[parent[j]] = std::min(first[parent[j]], first[j]);
+  }
+  const auto visited_root = [&](Index i) {
+    Index root = i;
+    while (above[root] != root) root = above[root];
+    while (above[i] != root) i = std::exchange(above[i], root);
+    return root;
+  };
+  for (Index j = 0; j < n; ++j) {
+    const Index v = order[j];
+    if (first[j] == j) sum[j] += graph.weight[v];  // j is a leaf of the tree, and so of its own subtree
+    if (parent[j] != kNone) sum[parent[j]] -= graph.weight[v];
+    for (std::int64_t p = graph.ptr[v]; p < graph.ptr[v + 1]; ++p) {
+      const Index i = position[graph.adj[p]];
+      if (i < j || (last_leaf[i] != kNone && last_leaf[i] >= first[j])) continue;  // a leaf below j is known
+      const std::int64_t w = graph.weight[graph.adj[p]];
+      sum[j] += w;
+      // The branches of j and of the leaf before it meet at their lowest common ancestor. The first leaf meets
+      // the root of the subtree, i, which counted itself only if it has no descendants.
+      if (last_leaf[i] != kNone) sum[visited_root(last_leaf[i])] -= w;
+      last_leaf[i] = j;
     }
+    if (parent[j] != kNone) above[j] = parent[j];
+  }
+  std::vector<Index> count(size);
+  for (Index j = 0; j < n; ++j) {
+    if (parent[j] != kNone) sum[parent[j]] += sum[j];
+    count[j] = static_cast<Index>(sum[j]);
   }
   return count;
 }
+
+}  // namespace
 
 std::vector<Index> postorder(const std::vector<Index>& parent) {
   const Index n = static_cast<Index>(parent.size());
@@ -97,6 +108,86 @@ std::vector<Index> postorder(const std::vector<Index>& parent) {
   return post;
 }
 
+std::vector<Index> inverse(const std::vector<Index>& order) {
+  std::vector<Index> to(order.size());
+  for (std::size_t k = 0; k < order.size(); ++k) to[order[k]] = static_cast<Index>(k);
+  return to;
+}
+
+Elimination eliminate(const Graph& graph, const std::vector<Index>& order) {
+  Elimination steps;
+  const std::size_t n = order.size();
+  const std::vector<Index> tree = elimination_tree(graph, order, inverse(order));
+  const std::vector<Index> post = postorder(tree);
+  const std::vector<Index> step = inverse(post);
+  steps.order.resize(n);
+  steps.parent.resize(n);
+  for (std::size_t k = 0; k < n; ++k) {
+    steps.order[k] = order[post[k]];
+    steps.parent[k] = tree[post[k]] == kNone ? kNone : step[tree[post[k]]];
+  }
+  steps.position = inverse(steps.order);
+  steps.count = column_counts(graph, steps.order, steps.position, steps.parent);
+  for (std::size_t k = 0; k < n; ++k) {
+    const Index weight = graph.weight[steps.order[k]];
+    for (Index c = 0; c < weight; ++c) {
+      const double count = steps.count[k] - c;
+      steps.entries += count;
+      steps.squares += count * count;
+    }
+  }
+  return steps;
+}
+
+RowElimination by_rows(const CompressedGraph& compressed, const Elimination& steps) {
+  RowElimination out;
+  const std::size_t n = compressed.member.size();
+  out.order.reserve(n);
+  out.parent.resize(n);
+  out.count.resize(n);
+  std::vector<Index> first(steps.order.size());  // the first row of each step
+  for (std::size_t k = 0; k < steps.order.size(); ++k) {
+    first[k] = static_cast<Index>(out.order.size());
+    const Index v = steps.order[k];
+    for (Index m = compressed.member_ptr[v]; m < compressed.member_ptr[v + 1]; ++m) {
+      out.order.push_back(compressed.member[m]);
+    }
+  }
+  for (std::size_t k = 0; k < steps.order.size(); ++k) {
+    const Index rows = compressed.graph.weight[steps.order[k]];
+    for (Index i = 0; i < rows; ++i) {
+      const Index row = first[k] + i;
+      out.count[row] = steps.count[k] - i;
+      out.parent[row] = i + 1 < rows ? row + 1 : steps.parent[k] == kNone ? kNone : first[steps.parent[k]];
+    }
+  }
+  return out;
+}
+
+PermutedTriangle permute_triangle(Index n, const std::int64_t* col_ptr, const Index* row,
+                                  const std::vector<Index>& new_index, Triangle triangle, int threads) {
+  PermutedTriangle out;
+  const bool upper = triangle == Triangle::Upper;
+  const auto column_of = [upper](Index r, Index c) { return upper ? std::max(r, c) : std::min(r, c); };
+  ParallelBuckets buckets(n, col_ptr, threads);
+  out.ptr = buckets.count([&](Index j, const auto& take) {
+    for (std::int64_t k = col_ptr[j]; k < col_ptr[j + 1]; ++k) take(column_of(new_index[row[k]], new_index[j]));
+  });
+  out.index.resize(static_cast<std::size_t>(out.ptr[n]));
+  out.source.resize(static_cast<std::size_t>(out.ptr[n]));
+  buckets.fill([&](Index j, const auto& take) {
+    const Index c = new_index[j];
+    for (std::int64_t k = col_ptr[j]; k < col_ptr[j + 1]; ++k) {
+      const Index r = new_index[row[k]];
+      const std::int64_t to = take(column_of(r, c));
+      out.index[to] = upper ? std::min(r, c) : std::max(r, c);
+      // A(row, j) sits at (r, c). If that is in the other triangle, the wanted entry is its conjugate.
+      out.source[to] = (upper ? r <= c : r >= c) ? k : -k - 1;
+    }
+  });
+  return out;
+}
+
 namespace {
 
 // Stored entries of a block of `columns` dense columns above `below` rows, the lower triangle only.
@@ -114,57 +205,68 @@ bool worth_merging(double columns, double zeros, double stored) {
 
 }  // namespace
 
-Supernodes find_supernodes(const PermutedTriangle& lower, const std::vector<Index>& parent,
-                           const std::vector<Index>& count) {
-  const Index n = static_cast<Index>(parent.size());
+Supernodes find_supernodes(const Graph& graph, const Elimination& steps) {
+  const std::vector<Index>&parent = steps.parent, &count = steps.count;
+  const Index n = graph.size();
+  const auto weight = [&](Index k) { return graph.weight[steps.order[k]]; };
   struct Block {
-    Index first;
-    Index columns;
+    Index first;     // step
+    Index end;
+    Index columns;   // of L
     Index below;
     double entries;  // of L itself, without the zeros merging added
   };
-  // Blocks in column order. In a postorder, the block before a block is its last child, or is unrelated.
+  // Blocks in the order of the steps. In a postorder, the block before a block is its last child, or is unrelated.
   std::vector<Block> blocks;
-  for (Index j = 0; j < n;) {
-    Index end = j + 1;
-    double entries = count[j];
-    while (end < n && parent[end - 1] == end && count[end] == count[end - 1] - 1) entries += count[end++];
-    Block block = {j, end - j, count[end - 1] - 1, entries};
+  for (Index k = 0; k < n;) {
+    Block block = {k, k, 0, 0, 0.0};
+    do {
+      const Index rows = weight(block.end);
+      block.entries += trapezoid(rows, count[block.end] - rows);
+      block.below = count[block.end] - rows;
+      block.columns += rows;
+      ++block.end;
+    } while (block.end < n && parent[block.end - 1] == block.end && count[block.end] == block.below);
+    k = block.end;
     while (!blocks.empty()) {
       const Block& child = blocks.back();
-      const Index up = parent[child.first + child.columns - 1];
-      if (up < block.first || up >= block.first + block.columns) break;  // also when it is a root, up = -1
+      const Index up = parent[child.end - 1];
+      if (up < block.first || up >= block.end) break;  // also when it is a root, up = -1
       const double columns = static_cast<double>(child.columns) + block.columns;
       const double stored = trapezoid(columns, block.below);
       const double held = child.entries + block.entries;
       if (!worth_merging(columns, stored - held, stored)) break;
-      block = {child.first, child.columns + block.columns, block.below, held};
+      block = {child.first, block.end, child.columns + block.columns, block.below, held};
       blocks.pop_back();
     }
     blocks.push_back(block);
-    j = end;
   }
 
   Supernodes nodes;
   const Index count_s = static_cast<Index>(blocks.size());
   std::vector<Index> node_of(static_cast<std::size_t>(n));
+  std::vector<Index> first_row(static_cast<std::size_t>(n));  // the first column of L of each step
+  nodes.start.assign(1, 0);
   nodes.start.reserve(blocks.size() + 1);
   nodes.row_ptr.assign(1, 0);
   nodes.factor_ptr.assign(1, 0);
-  for (Index s = 0; s < count_s; ++s) {
+  for (Index s = 0, row = 0; s < count_s; ++s) {
     const Block& block = blocks[s];
-    nodes.start.push_back(block.first);
-    for (Index j = 0; j < block.columns; ++j) node_of[block.first + j] = s;
+    for (Index k = block.first; k < block.end; ++k) {
+      node_of[k] = s;
+      first_row[k] = row;
+      row += weight(k);
+    }
+    nodes.start.push_back(row);
     nodes.row_ptr.push_back(nodes.row_ptr.back() + block.below);
     nodes.factor_ptr.push_back(nodes.factor_ptr.back() +
                                (static_cast<std::int64_t>(block.columns) + block.below) * block.columns);
   }
-  nodes.start.push_back(n);
 
   nodes.parent.resize(blocks.size());
   nodes.child_ptr.assign(blocks.size() + 1, 0);
   for (Index s = 0; s < count_s; ++s) {
-    const Index up = parent[nodes.start[s + 1] - 1];
+    const Index up = parent[blocks[s].end - 1];
     nodes.parent[s] = up == kNone ? kNone : node_of[up];
     if (up != kNone) ++nodes.child_ptr[nodes.parent[s] + 1];
   }
@@ -175,37 +277,48 @@ Supernodes find_supernodes(const PermutedTriangle& lower, const std::vector<Inde
     if (nodes.parent[s] != kNone) nodes.child[fill[nodes.parent[s]]++] = s;
   }
 
-  // The rows below s: those of A in its columns and those of its children, without its own columns.
-  nodes.rows.resize(static_cast<std::size_t>(nodes.row_ptr[count_s]));
+  // The steps below s: those of A next to its own and those of its children, without its own.
+  std::vector<std::int64_t> below_ptr(blocks.size() + 1, 0);
+  std::vector<Index> below;
   std::vector<Index> added(static_cast<std::size_t>(n), kNone);
   for (Index s = 0; s < count_s; ++s) {
-    std::int64_t to = nodes.row_ptr[s];
-    const Index end = nodes.start[s + 1];
-    const auto add = [&](Index r) {
-      if (r < end || added[r] == s) return;
-      added[r] = s;
-      nodes.rows[to++] = r;
+    const Index end = blocks[s].end;
+    const auto add = [&](Index k) {
+      if (k < end || added[k] == s) return;
+      added[k] = s;
+      below.push_back(k);
     };
-    for (std::int64_t p = lower.ptr[nodes.start[s]]; p < lower.ptr[end]; ++p) add(lower.index[p]);
+    for (Index k = blocks[s].first; k < end; ++k) {
+      const Index v = steps.order[k];
+      for (std::int64_t p = graph.ptr[v]; p < graph.ptr[v + 1]; ++p) add(steps.position[graph.adj[p]]);
+    }
     for (std::int64_t c = nodes.child_ptr[s]; c < nodes.child_ptr[s + 1]; ++c) {
       const Index child = nodes.child[c];
-      for (std::int64_t k = nodes.row_ptr[child]; k < nodes.row_ptr[child + 1]; ++k) add(nodes.rows[k]);
+      for (std::int64_t k = below_ptr[child]; k < below_ptr[child + 1]; ++k) add(below[k]);
     }
-    std::sort(nodes.rows.begin() + nodes.row_ptr[s], nodes.rows.begin() + to);
+    std::sort(below.begin() + below_ptr[s], below.end());
+    below_ptr[s + 1] = static_cast<std::int64_t>(below.size());
   }
 
+  // From steps to rows of L.
+  nodes.rows.resize(static_cast<std::size_t>(nodes.row_ptr[count_s]));
   nodes.place.resize(nodes.rows.size());
-  std::vector<Index>& position = added;  // reused: the position of a row in the front of the current parent
+  std::vector<Index>& position = added;  // reused: the position of a step in the front of the current parent
   for (Index s = 0; s < count_s; ++s) {
-    const Index columns = nodes.columns(s);
-    for (Index j = 0; j < columns; ++j) position[nodes.start[s] + j] = j;
-    for (std::int64_t k = nodes.row_ptr[s]; k < nodes.row_ptr[s + 1]; ++k) {
-      position[nodes.rows[k]] = columns + static_cast<Index>(k - nodes.row_ptr[s]);
+    for (Index k = blocks[s].first; k < blocks[s].end; ++k) position[k] = first_row[k] - nodes.start[s];
+    Index* const rows = nodes.rows.data() + nodes.row_ptr[s];
+    Index row = 0;
+    for (std::int64_t k = below_ptr[s]; k < below_ptr[s + 1]; ++k) {
+      position[below[k]] = nodes.columns(s) + row;
+      const Index weight_k = weight(below[k]);
+      for (Index i = 0; i < weight_k; ++i) rows[row++] = first_row[below[k]] + i;
     }
     for (std::int64_t c = nodes.child_ptr[s]; c < nodes.child_ptr[s + 1]; ++c) {
       const Index child = nodes.child[c];
-      for (std::int64_t k = nodes.row_ptr[child]; k < nodes.row_ptr[child + 1]; ++k) {
-        nodes.place[k] = position[nodes.rows[k]];
+      Index* place = nodes.place.data() + nodes.row_ptr[child];
+      for (std::int64_t k = below_ptr[child]; k < below_ptr[child + 1]; ++k) {
+        const Index weight_k = weight(below[k]);
+        for (Index i = 0; i < weight_k; ++i) *place++ = position[below[k]] + i;
       }
     }
   }
