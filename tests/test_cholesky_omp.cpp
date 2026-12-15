@@ -69,6 +69,21 @@ TEST(complex_results_do_not_depend_on_the_threads) {
   check_thread_counts(forest(25, 30));
 }
 
+TEST(a_tree_that_is_one_long_chain_works) {
+  // Tridiagonal, and with a few long-range links so that the chain also has side branches.
+  Triplets<double> a;
+  a.n = 150000;
+  for (Index i = 0; i < a.n; ++i) {
+    a.add(i, i, 4.0);
+    for (const Index step : {Index(1), Index(5000)}) {
+      if (i + step >= a.n || (step > 1 && i % 997 != 0)) continue;
+      a.add(i, i + step, -1.0);
+      a.add(i + step, i, -1.0);
+    }
+  }
+  check_thread_counts(lower_from_triplets(a));
+}
+
 TEST(repeated_runs_agree) {
   const LowerCsc<Complex> a = forest(40, 14);
   const std::vector<Complex> b = known_solution<Complex>(a.n);
