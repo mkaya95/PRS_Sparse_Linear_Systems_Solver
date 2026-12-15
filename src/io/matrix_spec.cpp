@@ -68,10 +68,14 @@ CsrMatrix load_matrix_spec(const std::string& spec) {
   return make_stencil(stencil, static_cast<Index>(N));
 }
 
-std::string matrix_display_name(const std::string& spec) {
+bool is_generated_spec(const std::string& spec) {
   const std::size_t colon = spec.find(':');
   Stencil stencil{};
-  if (colon != std::string::npos && parse_stencil(spec.substr(0, colon), stencil)) return spec;
+  return colon != std::string::npos && parse_stencil(spec.substr(0, colon), stencil);
+}
+
+std::string matrix_display_name(const std::string& spec) {
+  if (is_generated_spec(spec)) return spec;
   const std::size_t slash = spec.find_last_of("/\\");
   std::string name = slash == std::string::npos ? spec : spec.substr(slash + 1);
   const std::size_t dot = name.rfind(".mtx");

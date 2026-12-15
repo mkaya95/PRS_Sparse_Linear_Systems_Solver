@@ -54,10 +54,12 @@ add_library(ssolve STATIC
   src/backends/omp/omp_sell_backend.cpp
   src/backends/seq/seq_backend.cpp
   src/backends/seq/sell_backend.cpp
+  src/cholesky/lower_csc.cpp
   src/formats/csr.cpp
   src/formats/reorder.cpp
   src/formats/sell.cpp
   src/io/generators.cpp
+  src/io/hpd_input.cpp
   src/io/mtx_reader.cpp
   src/io/matrix_spec.cpp
   src/precond/basic.cpp
@@ -173,6 +175,7 @@ ssolve_test(test_triangular)
 ssolve_test(test_jacobi_scaled)
 ssolve_test(test_omp)
 ssolve_test(test_block_jacobi)
+ssolve_test(test_hpd_input)
 
 add_executable(test_solvers tests/test_solvers.cpp)
 target_include_directories(test_solvers PRIVATE tests)

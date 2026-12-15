@@ -13,6 +13,9 @@ namespace ssolve {
 //   path/to/file.mtx                      a Matrix Market file
 CsrMatrix load_matrix_spec(const std::string& spec);
 
+// True for the generated specs, false for a file.
+bool is_generated_spec(const std::string& spec);
+
 // Short name for results: generated specs as written, files by base name without extension.
 std::string matrix_display_name(const std::string& spec);
 
