@@ -11,7 +11,7 @@ Repozitorij ima dva solvera za `A·x = b`, gdje je `A` rijetka, simetrična (ili
 | Kad je bolji | teške i srednje velike matrice, više desnih strana | ogromne matrice čiji `L` ne stane u memoriju |
 | Kod | `src/cholesky/`, `include/ssolve/cholesky.hpp` | `include/ssolve/cg.hpp`, `src/backends/` |
 
-Za poređenje sa Eigenom koristimo direktni solver. Profesorove `pegase` matrice su kompleksne, a CG na njima ili ne konvergira ili treba sekunde umjesto milisekundi.
+Za poređenje sa Eigenom koristimo direktni solver. Dvije od tri profesorove `pegase` matrice su kompleksne, a naš CG radi samo sa realnim. Sve tri su loše uslovljene, pa i Eigenovom CG-u teško konvergiraju.
 
 ## Direktni solver
 
@@ -69,7 +69,7 @@ Svaka iteracija radi jedno množenje matrice i vektora, primjenu prekondicionera
 - **Trouglasti prekondicioneri rade po blokovima** (blok-Jacobi), jedan po niti. Veze između blokova se izostave, pa nema čekanja, uz nešto više iteracija. Druga mogućnost, nivoi zavisnosti, ne odgovara našim matricama: `thermal2` ima 1.239 nivoa, a poslije RCM-a 7.391. Sa barijerom od 5 µs samo bi čekanje trajalo oko 12 ms po iteraciji, uz 17,6 ms koliko traje cijela iteracija.
 - **Granica ubrzanja je memorija.** Na laptopu i5-1335U jedna jezgra već čita oko 25 od mogućih 37,5 GB/s, pa više od 1,48 puta nije moguće.
 
-Mjerenja: [OpenMP na i5-1335U](results/openmp-i5-1335U-linux.md), [profil po metodama](profiling-po-metodama.md). Kako se mjeri CG: [benchmark-flow.md](benchmark-flow.md).
+Mjerenja: [OpenMP na i5-1335U](results/openmp-i5-1335U-linux.md), [profil po metodama](profiling-po-metodama.md). Sve komande za CG: [cg-komande.md](cg-komande.md).
 
 ## Provjere
 
