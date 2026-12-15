@@ -1,8 +1,14 @@
 // The parallel factorization gives bitwise the sequential result for every thread count.
 #include <cstring>
+#include <numeric>
 #include <random>
+#include <set>
 #include <vector>
 
+#include "../src/cholesky/graph.hpp"
+#include "../src/cholesky/multifrontal.hpp"
+#include "../src/cholesky/symbolic.hpp"
+#include "../src/cholesky/trace.hpp"
 #include "ssolve/cholesky.hpp"
 #include "ssolve/generators.hpp"
 #include "ssolve/lower_csc.hpp"
@@ -110,6 +116,39 @@ TEST(a_failure_inside_a_task_reaches_the_caller) {
     CHECK_EQ(row, expected);
   }
   set_threads(1);
+}
+
+TEST(a_recording_changes_nothing_and_covers_every_supernode) {
+  using namespace ssolve::cholesky;
+  const LowerCsc<double> a = lower_from_csr(make_stencil(Stencil::Point27, 14));
+  const CompressedGraph compressed = compress(graph_of(a.n, a.col_ptr.data(), a.row.data()));
+  std::vector<Index> order(static_cast<std::size_t>(compressed.graph.size()));
+  std::iota(order.begin(), order.end(), 0);
+  const Elimination steps = eliminate(compressed.graph, order);
+  const Supernodes nodes = find_supernodes(compressed.graph, steps);
+  const std::vector<Index> new_index = inverse(by_rows(compressed, steps).order);
+  std::vector<double> solutions[2];
+  for (const bool recorded : {false, true}) {
+    set_threads(4);
+    MultifrontalFactor<double> factor;
+    factor.analyze(nodes, permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower), 4);
+    Trace trace(4);
+    CHECK_EQ(factor.factorize(a.val.data(), recorded ? &trace : nullptr), -1);
+    const double end = trace.now();
+    std::set<Index> seen;
+    for (const std::vector<TraceEvent>& events : trace.events()) {
+      for (const TraceEvent& event : events) {
+        CHECK(event.start >= 0.0 && event.start <= event.end && event.end <= end);
+        seen.insert(event.node);
+      }
+    }
+    CHECK_EQ(seen.size(), recorded ? static_cast<std::size_t>(nodes.size()) : std::size_t{0});
+    std::vector<double>& x = solutions[recorded];
+    x.assign(static_cast<std::size_t>(a.n), 1.0);
+    factor.solve(x.data());
+    set_threads(1);
+  }
+  CHECK(same_bits(solutions[0], solutions[1]));
 }
 
 TEST_MAIN()

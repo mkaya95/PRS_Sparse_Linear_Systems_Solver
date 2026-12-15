@@ -1,16 +1,13 @@
-"""Runs one job at a time: a list of steps, each a list of commands, with output kept for the page.
-
-A step fails at the first command that exits non-zero, except that summarize.py exiting 2 only
-means its gate failed: the step is marked that way and the job goes on to the next step.
-"""
+"""Runs one job at a time: a list of commands, one after the other, with their output kept for the page."""
 import os
+import pathlib
+import shlex
 import signal
 import subprocess
 import threading
 import time
 
-from steps import ROOT, display
-
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAX_LINES = 20000
 
 
@@ -19,22 +16,14 @@ class Busy(RuntimeError):
 
 
 class Job:
-    def __init__(self, kind, steps, finish=None, before=None, cleanup=None):
-        """steps: [{"id", "title", "commands": [{"argv", "gate"}]}]. finish(job) may set job.result.
-        before(job) runs first, inside the job, for preparation such as removing a replaced file.
-        cleanup(job) runs last, however the job ended."""
-        self.id = f"{int(time.time() * 1000)}"
-        self.kind = kind
-        self.steps = [dict(id=s["id"], title=s["title"], commands=s["commands"], state="waiting",
-                           started=None, finished=None) for s in steps]
-        self.finish = finish
-        self.before = before
-        self.cleanup = cleanup
-        self.state = "running"
+    def __init__(self, title, commands):
+        """commands: argument lists. The first one that fails ends the job."""
+        self.id = str(time.time_ns())
+        self.title = title
+        self.commands = commands
+        self.state = "running"  # then done, failed or stopped
         self.started = time.time()
         self.finished = None
-        self.result = None
-        self.error = None
         self.lines = []
         self.dropped = 0
         self.stop_requested = False
@@ -43,26 +32,18 @@ class Job:
 
     def say(self, text):
         with self.lock:
-            for line in text.splitlines() or [""]:
-                self.lines.append(line)
-            if len(self.lines) > MAX_LINES:
-                extra = len(self.lines) - MAX_LINES
+            self.lines.extend(text.splitlines() or [""])
+            extra = len(self.lines) - MAX_LINES
+            if extra > 0:
                 del self.lines[:extra]
                 self.dropped += extra
 
     def snapshot(self, offset=0):
+        """The state and the lines of output from number `offset` on."""
         with self.lock:
-            start = max(offset - self.dropped, 0)
-            lines = self.lines[start:]
-            now = time.time()
-            return {
-                "id": self.id, "kind": self.kind, "state": self.state, "error": self.error,
-                "elapsed": (self.finished or now) - self.started,
-                "steps": [{"id": s["id"], "title": s["title"], "state": s["state"],
-                           "elapsed": None if s["started"] is None else (s["finished"] or now) - s["started"]}
-                          for s in self.steps],
-                "lines": lines, "offset": self.dropped + len(self.lines), "result": self.result,
-            }
+            return {"id": self.id, "title": self.title, "state": self.state,
+                    "elapsed": (self.finished or time.time()) - self.started,
+                    "lines": self.lines[max(offset - self.dropped, 0):], "offset": self.dropped + len(self.lines)}
 
 
 class Runner:
@@ -70,13 +51,10 @@ class Runner:
         self.lock = threading.Lock()
         self.job = None
 
-    def busy(self):
-        return self.job is not None and self.job.state == "running"
-
     def start(self, job):
         with self.lock:
-            if self.busy():
-                raise Busy("another run is still going; stop it first")
+            if self.job is not None and self.job.state == "running":
+                raise Busy("Jedno pokretanje već traje. Sačekajte ga ili ga zaustavite.")
             self.job = job
         threading.Thread(target=self._run, args=(job,), daemon=True).start()
         return job
@@ -93,67 +71,35 @@ class Runner:
         return True
 
     def _run(self, job):
+        state = "failed"
         try:
-            if job.before is not None:
-                job.before(job)
-            for step in job.steps:
+            for command in job.commands:
                 if job.stop_requested:
                     break
-                step["state"], step["started"] = "running", time.time()
-                step["state"] = self._run_step(job, step)
-                step["finished"] = time.time()
-                if step["state"] in ("failed", "stopped"):
+                job.say("$ " + shlex.join(command))
+                code = self._run_command(job, command)
+                if job.stop_requested:
                     break
-            if job.stop_requested:
-                job.state = "stopped"
-                job.say("Stopped.")
-            elif any(s["state"] == "failed" for s in job.steps):
-                job.state = "failed"
-            else:
-                if job.finish is not None:
-                    job.finish(job)
-                job.state = "gate-failed" if any(s["state"] == "gate-failed" for s in job.steps) else "done"
+                if code != 0:
+                    job.say(f"Komanda nije uspjela, izlazni kod {code}.")
+                    return
+            state = "stopped" if job.stop_requested else "done"
         except Exception as error:  # a broken job must still end, and say why
-            job.error = str(error)
-            job.say(f"ERROR: {error}")
-            job.state = "failed"
+            job.say(f"Greška: {error}")
         finally:
-            for step in job.steps:
-                if step["state"] == "running":
-                    step["state"], step["finished"] = ("stopped" if job.stop_requested else "failed"), time.time()
-            if job.cleanup is not None:
-                try:
-                    job.cleanup(job)
-                except Exception as error:
-                    job.say(f"cleanup failed: {error}")
+            if job.stop_requested:
+                state = "stopped"
+                job.say("Zaustavljeno.")
             job.finished = time.time()
+            job.state = state
 
-    def _run_step(self, job, step):
-        gate_failed = False
-        for cmd in step["commands"]:
-            if job.stop_requested:
-                return "stopped"
-            job.say(f"$ {display(cmd['argv'])}")
-            code = self._run_command(job, cmd["argv"])
-            if job.stop_requested:
-                return "stopped"
-            if code == 0:
-                continue
-            if cmd.get("gate") and code == 2:
-                gate_failed = True
-                continue
-            job.say(f"exit status {code}")
-            return "failed"
-        return "gate-failed" if gate_failed else "done"
-
-    def _run_command(self, job, argv):
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
+    def _run_command(self, job, command):
         try:
-            process = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1,
-                                       env=env, start_new_session=True)
+            process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                       bufsize=1, env=dict(os.environ, PYTHONUNBUFFERED="1"), start_new_session=True)
         except OSError as error:
-            job.say(f"cannot start {argv[0]}: {error.strerror or error}")
+            job.say(f"{command[0]} se ne može pokrenuti: {error.strerror or error}")
             return 127
         job.process = process
         with process.stdout:

@@ -29,6 +29,7 @@
 #include "ssolve/aligned_array.hpp"
 #include "ssolve/threads.hpp"
 #include "symbolic.hpp"
+#include "trace.hpp"
 #include "update_pool.hpp"
 
 namespace ssolve::cholesky {
@@ -79,6 +80,10 @@ class TreeTasks {
       if (up < 0) roots_.push_back(s);
     }
   }
+
+  // Whether s is part of a subtree that one task does, and the first node of the subtree of s.
+  bool in_subtree(Index s) const { return in_subtree_[s] != 0; }
+  Index first(Index s) const { return first_[s]; }
 
   // visit(s, alone): alone means other threads may help with the node.
   template <class Visit>
@@ -206,7 +211,9 @@ class MultifrontalFactor {
            static_cast<std::int64_t>(entry_place_.size() * (sizeof(Index) + sizeof(std::int64_t)));
   }
 
-  Index factorize(const Scalar* values) {
+  // Returns -1 or the first column whose pivot is not positive. trace, if any, records the threads' work.
+  Index factorize(const Scalar* values, Trace* trace = nullptr) {
+    trace_ = trace;
     if (values_.size() != static_cast<std::size_t>(nodes_.factor_ptr.back())) {
       values_ = AlignedArray<Scalar>(static_cast<std::size_t>(nodes_.factor_ptr.back()));
       use_huge_pages(values_.data(), values_.size() * sizeof(Scalar));
@@ -277,12 +284,15 @@ class MultifrontalFactor {
     const std::int64_t height = static_cast<std::int64_t>(columns) + below;
     Scalar* block = values_.data() + nodes_.factor_ptr[s];
     const bool tasks = alone && supernode_work(nodes_, s) > kWorthTasks;
+    const TraceScope whole(tasks ? nullptr : trace_, s, TaskKind::Node);
+    Trace* const parts = tasks ? trace_ : nullptr;
 
     Scalar* update = nullptr;
     if (below > 0) {
       update = static_cast<Scalar*>(pool.take(update_bytes(s)));
       updates[s] = update;
       for_chunks(below, 64, tasks, [&](Index begin, Index end) {
+        const TraceScope scope(parts, s, TaskKind::Assemble);
         for (Index j = begin; j < end; ++j) {
           Scalar* column = update + static_cast<std::int64_t>(j) * below;
           std::fill(column + j, column + below, Scalar(0));  // only the lower triangle is ever read
@@ -290,6 +300,7 @@ class MultifrontalFactor {
       });
     }
     for_chunks(columns, 32, tasks, [&](Index begin, Index end) {
+      const TraceScope scope(parts, s, TaskKind::Assemble);
       std::fill(block + begin * height, block + end * height, Scalar(0));
       for (Index j = begin; j < end; ++j) {
         for (std::int64_t p = entry_ptr_[first + j]; p < entry_ptr_[first + j + 1]; ++p) {
@@ -300,7 +311,7 @@ class MultifrontalFactor {
     });
     for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) {
       const Index child = nodes_.child[c];
-      add_update(child, updates[child], columns, below, block, update, tasks);
+      add_update(s, child, updates[child], columns, below, block, update, tasks);
       pool.give(updates[child], update_bytes(child));
       updates[child] = nullptr;
     }
@@ -308,11 +319,15 @@ class MultifrontalFactor {
     for (Index j = 0; j < columns; j += kPanel) {
       const Index width = std::min(kPanel, columns - j);
       Scalar* diagonal = block + j + j * height;
-      subtract_product(width, width, j, block + j, height, block + j, height, diagonal, height, true);
-      const Index bad = factor_block(width, diagonal, height);
-      if (bad >= 0) return first + j + bad;
+      {
+        const TraceScope scope(parts, s, TaskKind::Factor);
+        subtract_product(width, width, j, block + j, height, block + j, height, diagonal, height, true);
+        const Index bad = factor_block(width, diagonal, height);
+        if (bad >= 0) return first + j + bad;
+      }
       const Index top = j + width;
       for_chunks(static_cast<Index>(height) - top, kTile, tasks, [&](Index begin, Index end) {
+        const TraceScope scope(parts, s, TaskKind::Factor);
         Scalar* rows = block + top + begin;
         subtract_product(end - begin, width, j, rows, height, block + j, height, rows + j * height, height);
         solve_from_right(end - begin, width, diagonal, height, rows + j * height, height);
@@ -321,6 +336,7 @@ class MultifrontalFactor {
 
     const Scalar* l21 = block + columns;
     const auto tile = [&](Index i, Index j) {
+      const TraceScope scope(parts, s, TaskKind::Update);
       subtract_product(std::min(kTile, below - i), std::min(kTile, below - j), columns, l21 + i, height, l21 + j,
                        height, update + i + static_cast<std::int64_t>(j) * below, below, i == j);
     };
@@ -340,13 +356,14 @@ class MultifrontalFactor {
     return -1;
   }
 
-  // Adds the update of a child to the front of its parent.
-  void add_update(Index child, const Scalar* from, Index columns, Index below, Scalar* block, Scalar* update,
+  // Adds the update of a child to the front of its parent s.
+  void add_update(Index s, Index child, const Scalar* from, Index columns, Index below, Scalar* block, Scalar* update,
                   bool tasks) const {
     const Index size = nodes_.below(child);
     const std::int64_t height = static_cast<std::int64_t>(columns) + below;
     const Index* place = nodes_.place.data() + nodes_.row_ptr[child];
     for_chunks(size, 64, tasks && size > 256, [&](Index begin, Index end) {
+      const TraceScope scope(tasks ? trace_ : nullptr, s, TaskKind::Assemble);
       for (Index j = begin; j < end; ++j) {
         const Scalar* column = from + static_cast<std::int64_t>(j) * size;
         const Index to = place[j];
@@ -400,6 +417,7 @@ class MultifrontalFactor {
   Supernodes nodes_;
   TreeTasks tasks_;
   int threads_ = 1;
+  Trace* trace_ = nullptr;                  // of the factorization going on
   std::vector<std::int64_t> entry_ptr_;     // the lower triangle of P A Pᵀ by columns
   std::vector<std::int64_t> entry_source_;  // as PermutedTriangle::source
   std::vector<Index> entry_place_;          // the row of each entry inside its supernode's block

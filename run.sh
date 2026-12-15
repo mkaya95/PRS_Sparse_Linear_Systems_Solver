@@ -9,7 +9,9 @@
 #   ./run.sh bench --quick    poređenje sa Eigenom na profesorovim matricama, oko 1 min
 #   ./run.sh bench            poređenje na svim matricama iz foldera data/
 #   ./run.sh rezultati        ponovo ispisuje sačuvane tabele
+#   ./run.sh prikaz           slike matrica i snimak rada niti za stranicu (bench ih ne pravi)
 #   ./run.sh ui               prikaz rezultata u browseru
+#   ./run.sh ui --izvoz F     isti prikaz kao jedan HTML fajl F, radi i bez servera
 #   ./run.sh all              setup, test i bench --quick
 #
 # Svoju matricu stavite u data/ (.mtx ili .txt), pa pokrenite ./run.sh bench --matrices IME.
@@ -128,7 +130,7 @@ run_tests() {
   ctest --test-dir "$build/debug" --output-on-failure
 }
 
-bench() {
+build_release() {
   local options=()
   if [ -e "$mkl/include/mkl_pardiso.h" ]; then
     options=("-DSSOLVE_MKL_DIR=$(cd "$mkl" && pwd)")
@@ -138,7 +140,16 @@ bench() {
   fi
   echo "== Build (prvi put par minuta)"
   build_preset release "${options[@]}"
+}
+
+bench() {
+  build_release
   python3 scripts/compare.py --build "$build/release" --data-dir "$data" "$@"
+}
+
+views() {
+  build_release
+  python3 scripts/make_views.py --build "$build/release" --data-dir "$data" "$@"
 }
 
 results() {
@@ -158,6 +169,7 @@ case "$command" in
   setup) setup "$@" ;;
   test) run_tests ;;
   bench) bench "$@" ;;
+  prikaz) views "$@" ;;
   rezultati) results ;;
   ui) exec python3 ui/server.py "$@" ;;
   all)

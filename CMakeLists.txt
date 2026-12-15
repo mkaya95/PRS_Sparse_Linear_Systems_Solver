@@ -165,8 +165,10 @@ add_executable(bench_kernels apps/bench_kernels.cpp)
 target_link_libraries(bench_kernels PRIVATE ssolve_bench)
 add_executable(solve apps/solve.cpp)
 target_link_libraries(solve PRIVATE ssolve)
-add_executable(matrix_preview apps/matrix_preview.cpp)
-target_link_libraries(matrix_preview PRIVATE ssolve)
+# What the browser page draws. It looks inside the solver, so it uses the internal headers.
+add_executable(cholesky_view apps/cholesky_view.cpp)
+target_include_directories(cholesky_view PRIVATE src/cholesky)
+target_link_libraries(cholesky_view PRIVATE ssolve)
 
 # One executable per method, each with its own main, so VTune can profile one method at a time
 # (apps/methods/method_main.hpp). They land in <build>/methods.
