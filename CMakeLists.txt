@@ -55,6 +55,7 @@ add_library(ssolve STATIC
   src/backends/seq/seq_backend.cpp
   src/backends/seq/sell_backend.cpp
   src/cholesky/amd_order.cpp
+  src/cholesky/cholesky.cpp
   src/cholesky/lower_csc.cpp
   src/cholesky/symbolic.cpp
   src/formats/csr.cpp
@@ -199,6 +200,8 @@ ssolve_test(test_block_jacobi)
 ssolve_test(test_hpd_input)
 ssolve_test(test_cholesky_symbolic)
 ssolve_test(test_dense_kernels)
+ssolve_test(test_cholesky)
+ssolve_test(test_cholesky_omp)
 
 add_executable(test_solvers tests/test_solvers.cpp)
 target_include_directories(test_solvers PRIVATE tests)
