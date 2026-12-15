@@ -4,6 +4,14 @@
     {"stencil": "poisson3d", "llc": [0.5, 4]},
     {"stencil": "point27", "llc": [0.5, 4]}
   ],
+  "professor": [
+    {"file": "pegase_2_complex.txt", "drive_id": "1fCC--yGq7slHwbzAlqQXyqPOaFKdLl3a",
+     "sha256": "6511117386254a1df63bea0fe5b1d5f1f887b2a746eaa0f401e5d575fe580881"},
+    {"file": "pegase_6_complex.txt", "drive_id": "1KnjmAd8nxj4ahGRbuhNpFNSKgH_xOaju",
+     "sha256": "76b64a466befb0590c1a293c32a2f6f38d70de8626efbc76e122a79a3a0c2c9e"},
+    {"file": "pegase_8_complex.txt", "drive_id": "1-t6i2E9iL7UrZ2Ii5dmsw0DUfXgonqrb",
+     "sha256": "ae0eeb59fa970b764d9946bd0271f1728428bc7ea1cfa19bcb8d1b490904fdd1"}
+  ],
   "files": [
     {"name": "ecology2", "group": "McRae", "rows": 999999, "nnz": 4995991, "stored": 4995991},
     {"name": "apache2", "group": "GHS_psdef", "rows": 715176, "nnz": 4817870, "stored": 4817870},

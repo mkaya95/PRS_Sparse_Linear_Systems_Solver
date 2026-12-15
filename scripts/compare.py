@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Compares our Cholesky with Eigen on every matrix in a folder, sequentially and in parallel.
+
+  Eigen, one thread      SimplicialLLT, and PardisoLLT (Intel MKL) if the build has it
+  Eigen, more threads    PardisoLLT. SimplicialLLT has no parallel version
+  ours                   the same solver with 1, 2, 4, ... threads up to the physical cores
+  --cg                   also one conjugate gradient of each side
+
+How it measures:
+  - Every combination runs in its own process, so a crash or a solver's memory cannot affect another.
+  - All get the same matrix, right-hand side, number type and compiler flags. Time is split into analysis,
+    factorization and solve. Copying the matrix into a solver's own format counts as analysis.
+  - The repeats are split into two passes over the solvers, the second in reverse order. A machine that slows
+    down during the run shows as a difference between the passes, and the table marks it.
+  - Threads are bound to cores, one per physical core as long as there are enough.
+  - A solver expected not to fit in memory is skipped, and its row says how much it needs.
+
+Every repeat is one row of the CSV, appended. scripts/comparison_table.py prints the table again at any time.
+
+Example:
+  python3 scripts/compare.py --build build/release --data-dir data --quick
+"""
+import argparse
+import csv
+import io
+import json
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import comparison_table  # noqa: E402
+import run_bench  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DIRECT_SOLVERS = ["eigen-simplicial", "eigen-pardiso", "ours-cholesky"]
+CG_SOLVERS = ["eigen-cg", "ours-cg"]
+# PARDISO with minimum degree instead of the ordering Eigen asks for. Only with --solvers.
+ALL_SOLVERS = DIRECT_SOLVERS + ["eigen-pardiso-md"] + CG_SOLVERS
+ONE_THREAD_ONLY = {"eigen-simplicial"}
+PASSES = 2
+LONG_RUN_S = 60  # a solve longer than this is repeated LONG_REPEATS times instead of --repeat
+LONG_REPEATS = 3
+# Memory a solver needs, as a multiple of what our analysis says our own takes. Measured on the suite.
+MEMORY_FACTOR = {"ours-cholesky": 1.2, "eigen-simplicial": 1.5, "eigen-pardiso": 1.8, "eigen-pardiso-md": 1.8}
+
+
+def read_text(path):
+    try:
+        return pathlib.Path(path).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def cpu_order(allowed, base="/sys/devices/system/cpu"):
+    """(CPUs in the order threads should take them, number of physical cores): one CPU of every core first,
+    the fastest cores before the slower ones of a hybrid processor, then the cores' second CPUs."""
+    cores = {}
+    for cpu in sorted(allowed):
+        siblings = read_text(f"{base}/cpu{cpu}/topology/thread_siblings_list") or str(cpu)
+        cores.setdefault(siblings, []).append(cpu)
+
+    def speed(cpus):
+        text = read_text(f"{base}/cpu{cpus[0]}/cpufreq/cpuinfo_max_freq")
+        return int(text) if text.isdigit() else 0
+
+    ordered = sorted(cores.values(), key=lambda cpus: (-speed(cpus), cpus[0]))
+    depth = max(len(cpus) for cpus in ordered)
+    return [cpus[level] for level in range(depth) for cpus in ordered if level < len(cpus)], len(ordered)
+
+
+def default_threads(cores):
+    counts = [1]
+    while counts[-1] * 2 < cores:
+        counts.append(counts[-1] * 2)
+    return counts if cores == 1 else counts + [cores]
+
+
+def machine_name(cpu_model):
+    """'13th Gen Intel(R) Core(TM) i5-1335U' -> 'i5-1335U'."""
+    name = re.sub(r"\((R|TM)\)|@.*|\b\d+th Gen\b|\b\d+-Core\b|\b(Intel|AMD|Core|CPU|Processor)\b", " ", cpu_model)
+    return re.sub(r"[^A-Za-z0-9.-]+", "-", name).strip("-") or "masina"
+
+
+def matrix_files(data_dir):
+    """{name: path} of every matrix in the folder, the smallest file first."""
+    paths = [p for p in pathlib.Path(data_dir).glob("*") if p.suffix in (".mtx", ".txt") and p.is_file()]
+    return {display_name(p): str(p) for p in sorted(paths, key=lambda p: (p.stat().st_size, p.name))}
+
+
+def display_name(path):
+    """As hpd_display_name in C++: the file's name without its ending and without '_complex'."""
+    return pathlib.Path(path).stem.removesuffix("_complex")
+
+
+def available_bytes():
+    """Memory that can be used without swapping, or None if it cannot be read."""
+    match = re.search(r"^MemAvailable:\s+(\d+) kB", read_text("/proc/meminfo"), re.MULTILINE)
+    return int(match.group(1)) * 1024 if match else None
+
+
+def name_values(text):
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def exit_reason(returncode, stderr):
+    message = stderr.strip().splitlines()[-1] if stderr.strip() else ""
+    if returncode < 0:
+        name = signal.Signals(-returncode).name
+        hint = ", vjerovatno nedostatak memorije" if name == "SIGKILL" else ""
+        return f"program je pao ({name}{hint})"
+    return message or f"izlazni kod {returncode}"
+
+
+class Runner:
+    def __init__(self, args, cpus):
+        self.binary = os.path.join(args.build, "bench_direct")
+        self.cpus = cpus
+        self.bind = not args.no_pin
+        self.timeout = args.timeout
+
+    def run(self, *options, threads=1):
+        """Runs bench_direct. Returns (stdout, None), or (what it printed so far, why it stopped)."""
+        command = [self.binary, *map(str, options), "--threads", str(threads)]
+        env = dict(os.environ)
+        if self.bind and threads <= len(self.cpus):
+            cpus = ",".join(map(str, self.cpus[:threads]))
+            env = run_bench.thread_environment(cpus, threads)
+            command = [*run_bench.pin_prefix(cpus), *command]
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, env=env, timeout=self.timeout)
+        except subprocess.TimeoutExpired as error:
+            partial = error.stdout or ""
+            if isinstance(partial, bytes):
+                partial = partial.decode(errors="replace")
+            return partial, f"prekinuto nakon {self.timeout:g} s"
+        # 2 means the solver gave up, and its row says why.
+        return done.stdout, None if done.returncode in (0, 2) else exit_reason(done.returncode, done.stderr)
+
+
+def skip_reason(solver, plan, available):
+    """Why the solver should not be started on this matrix, or None."""
+    if solver not in MEMORY_FACTOR or available is None:
+        return None
+    need = float(plan["peak_bytes"]) * MEMORY_FACTOR[solver] + float(plan["input_mb"]) * 1e6
+    if need <= available:
+        return None
+    return f"treba oko {need / 1e9:.1f} GB memorije, slobodno je {available / 1e9:.1f} GB"
+
+
+def parse_arguments():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--build", default=str(ROOT / "build" / "release"), help="folder holding bench_direct")
+    parser.add_argument("--data-dir", default=str(ROOT / "data"), help="every .mtx and .txt file in it is a matrix")
+    parser.add_argument("--out", default=None, help="CSV to append to; default results/<machine>/poredjenje.csv")
+    parser.add_argument("--quick", action="store_true", help="only the professor's matrices (suite.json)")
+    parser.add_argument("--matrices", default=None,
+                        help="comma-separated: names from the folder, file paths, or specs such as poisson3d:40")
+    parser.add_argument("--solvers", default=None, help=f"comma-separated, from {', '.join(ALL_SOLVERS)}")
+    parser.add_argument("--cg", action="store_true", help="also run the conjugate gradient of both sides")
+    parser.add_argument("--threads", default=None, help="comma-separated; default 1, 2, 4, ... physical cores")
+    parser.add_argument("--repeat", type=int, default=8, help="repeats of every combination, over both passes")
+    parser.add_argument("--timeout", type=float, default=3600, help="seconds one process may take")
+    parser.add_argument("--machine", default=None, help="name of this machine; default from its processor")
+    parser.add_argument("--no-pin", action="store_true", help="do not bind threads to cores")
+    parser.add_argument("--allow-battery", action="store_true", help="measure even on battery")
+    args = parser.parse_args()
+    if args.repeat < PASSES:
+        parser.error(f"--repeat must be at least {PASSES}")
+    args.solvers = args.solvers.split(",") if args.solvers else DIRECT_SOLVERS + (CG_SOLVERS if args.cg else [])
+    unknown = [s for s in args.solvers if s not in ALL_SOLVERS]
+    if unknown:
+        parser.error(f"unknown solver {unknown[0]}: use {', '.join(ALL_SOLVERS)}")
+    if args.threads is not None:
+        try:
+            args.threads = sorted({int(t) for t in args.threads.split(",")})
+        except ValueError:
+            parser.error("--threads must be numbers, such as 1,2,4")
+        if args.threads[0] < 1:
+            parser.error("--threads must be positive")
+    return args
+
+
+def choose_matrices(args):
+    """{name: path or spec, or None if there is no such file}"""
+    files = matrix_files(args.data_dir) if os.path.isdir(args.data_dir) else {}
+    if args.matrices:
+        chosen = {}
+        for item in args.matrices.split(","):
+            if item in files:
+                chosen[item] = files[item]
+            elif os.path.isfile(item):
+                chosen[display_name(item)] = item
+            else:
+                chosen[item] = item if re.match(r"^(poisson2d|poisson3d|point27):", item) else None
+        return chosen
+    if args.quick:
+        suite = json.loads((ROOT / "scripts" / "suite.json").read_text(encoding="utf-8"))
+        return {name: files.get(name) for name in (display_name(m["file"]) for m in suite["professor"])}
+    return files
+
+
+def main():
+    args = parse_arguments()
+    sys.stdout.reconfigure(encoding="utf-8")
+    if not os.path.isfile(os.path.join(args.build, "bench_direct")):
+        print(f"Nema programa bench_direct u {args.build}. Prvo: cmake --preset release && cmake --build build/release",
+              file=sys.stderr)
+        return 1
+    if run_bench.detect_power() == "battery" and not args.allow_battery:
+        print("Laptop radi na bateriji, pa bi mjerenja bila pogrešna. Uključite punjač ili dodajte --allow-battery.",
+              file=sys.stderr)
+        return 3
+    matrices = choose_matrices(args)
+    if not matrices:
+        print(f"U {args.data_dir} nema matrica (.mtx ili .txt). Preuzmite ih sa scripts/download_matrices.py",
+              file=sys.stderr)
+        return 1
+
+    allowed = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else set(range(os.cpu_count() or 1))
+    cpus, cores = cpu_order(allowed)
+    threads = args.threads or default_threads(cores)
+    runner = Runner(args, cpus)
+    described, problem = runner.run("--describe", 1)
+    if problem:
+        print(f"bench_direct ne radi: {problem}", file=sys.stderr)
+        return 1
+    about = name_values(described)
+    machine = {
+        "run_id": time.strftime("%Y%m%dT%H%M%S"),
+        "machine": args.machine or machine_name(about["cpu_model"]),
+        "cpu": about["cpu_model"],
+        "physical_cores": cores,
+        "logical_cpus": len(allowed),
+        "ram_gb": round(int(about["mem_bytes"]) / 2**30, 1),
+        **{key: about[key] for key in ("compiler", "flags", "git_commit", "eigen_version", "mkl_version")},
+    }
+    if not about["mkl_version"] and any(s.startswith("eigen-pardiso") for s in args.solvers):
+        print("Ovaj build nema Intel MKL, pa se PardisoLLT preskače (vidi SSOLVE_MKL_DIR u CMakeLists.txt).")
+        args.solvers = [s for s in args.solvers if not s.startswith("eigen-pardiso")]
+    out = pathlib.Path(args.out or ROOT / "results" / machine["machine"] / "poredjenje.csv")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not out.exists() or out.stat().st_size == 0
+    if not is_new:
+        try:
+            comparison_table.load(out)  # do not append to some other CSV
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+    print(f"{machine['cpu']}: {cores} fizičkih jezgara, {len(allowed)} logičkih, {machine['ram_gb']} GB. "
+          f"Niti: {', '.join(map(str, threads))}. Matrica: {len(matrices)}.\n")
+
+    rows, failures = [], 0
+    with open(out, "a", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, comparison_table.COLUMNS, restval="", lineterminator="\n")
+        if is_new:
+            writer.writeheader()
+
+        def record(row):
+            row = {**machine, **row}
+            writer.writerow(row)
+            f.flush()
+            rows.append({key: str(row.get(key, "")) for key in comparison_table.COLUMNS})
+
+        for matrix, spec in matrices.items():
+            jobs = [(solver, count) for solver in args.solvers for count in threads
+                    if count == 1 or solver not in ONE_THREAD_ONLY]
+            problem, plan = None, {}
+            if spec is None:
+                problem, status = f"nema je u {args.data_dir}", "skipped"
+            else:
+                text, problem = runner.run("--matrix", spec, "--plan", 1)
+                status, plan = "failed", name_values(text)
+            size = {"matrix": matrix, **{key: plan.get(key, "") for key in ("n", "nnz", "scalar")}}
+            stopped = set()
+            for number in range(1, PASSES + 1):
+                for solver, count in jobs if number == 1 else reversed(jobs):
+                    if (solver, count) in stopped:
+                        continue
+                    label = f"{matrix}, {comparison_table.SOLVER_LABELS[solver]}, niti {count}, prolaz {number}"
+                    row = {**size, "solver": solver, "threads": count, "pass": number, "repeat": 0}
+                    reason = problem or skip_reason(solver, plan, available_bytes())
+                    if reason:
+                        stopped.add((solver, count))
+                        failures += problem is not None
+                        record({**row, "status": status if problem else "skipped", "reason": reason})
+                        print(f"{label}: {reason}", flush=True)
+                        continue
+                    # The first pass takes the odd one out.
+                    share = [(total + PASSES - number) // PASSES for total in (args.repeat, LONG_REPEATS)]
+                    text, reason = runner.run("--matrix", spec, "--solver", solver, "--repeat", share[0], "--warmup", 1,
+                                              "--long-run", LONG_RUN_S, "--long-repeat", share[1], threads=count)
+                    # A process killed while printing leaves half a line, which has no last column.
+                    done = [r for r in csv.DictReader(io.StringIO(text)) if r.get("fwd_error")]
+                    for result in done:
+                        record({**result, **size, "pass": number})
+                    if reason or not done:
+                        reason = reason or "nema rezultata"
+                        record({**row, "repeat": len(done), "status": "failed", "reason": reason})
+                        failures += 1
+                    elif done[-1]["status"] != "ok":
+                        reason = done[-1]["reason"]
+                    if reason:  # it would end the same way in the second pass
+                        stopped.add((solver, count))
+                        print(f"{label}: {reason}", flush=True)
+                        continue
+                    middle = sorted(float(r["total_s"]) for r in done)[(len(done) - 1) // 2]
+                    print(f"{label}: {comparison_table.format_time(middle)}", flush=True)
+
+    print("\n" + comparison_table.format_table(comparison_table.summarize(rows)))
+    print(f"\nSačuvano u {out}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

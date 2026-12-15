@@ -49,11 +49,17 @@ DirectRun ours(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   return our_cholesky(a, b, x, kind);
 }
 
+template <class Scalar, PardisoOrdering ordering>
+DirectRun pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return eigen_pardiso(a, b, x, ordering);
+}
+
 template <class Scalar>
 Solver<Scalar> find_direct_solver(const std::string& name) {
   const std::map<std::string, Solver<Scalar>> solvers = {
       {"eigen-simplicial", eigen_simplicial<Scalar>},
-      {"eigen-pardiso", eigen_pardiso<Scalar>},
+      {"eigen-pardiso", pardiso<Scalar, PardisoOrdering::NestedDissection>},
+      {"eigen-pardiso-md", pardiso<Scalar, PardisoOrdering::MinimumDegree>},
       {"ours-cholesky", ours<Scalar, FactorKind::Auto>},
       {"ours-cholesky-simple", ours<Scalar, FactorKind::Simple>},
       {"ours-cholesky-multifrontal", ours<Scalar, FactorKind::Multifrontal>},
