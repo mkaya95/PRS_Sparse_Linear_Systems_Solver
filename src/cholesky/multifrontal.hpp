@@ -19,16 +19,15 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
-#include <memory>
 #include <new>
 #include <vector>
 
 #include "dense_kernels.hpp"
+#include "huge_pages.hpp"
 #include "ssolve/aligned_array.hpp"
 #include "ssolve/threads.hpp"
 #include "symbolic.hpp"
+#include "update_pool.hpp"
 
 namespace ssolve::cholesky {
 
@@ -171,9 +170,11 @@ class MultifrontalFactor {
   Index factorize(const Scalar* values) {
     if (values_.size() != static_cast<std::size_t>(nodes_.factor_ptr.back())) {
       values_ = AlignedArray<Scalar>(static_cast<std::size_t>(nodes_.factor_ptr.back()));
+      use_huge_pages(values_.data(), values_.size() * sizeof(Scalar));
     }
     const Index n = nodes_.start.back();
-    std::vector<Update> updates(static_cast<std::size_t>(nodes_.size()));
+    UpdatePool pool(threads_ > 1 ? std::max(threads_, max_threads()) : 1);
+    Updates updates(static_cast<std::size_t>(nodes_.size()));
     std::atomic<Index> failed(n);          // the smallest column without a positive pivot so far
     std::atomic<bool> out_of_memory(false);
     // A failure only stops the nodes after it. The earlier ones still run, so that the smallest failing
@@ -181,7 +182,7 @@ class MultifrontalFactor {
     const auto visit = [&](Index s, bool alone) {
       if (failed.load(std::memory_order_relaxed) < nodes_.start[s] || out_of_memory.load()) return;
       try {
-        const Index column = factor_node(s, values, updates, alone);
+        const Index column = factor_node(s, values, updates, pool, alone);
         if (column < 0) return;
         Index before = failed.load();
         while (column < before && !failed.compare_exchange_weak(before, column)) {
@@ -214,17 +215,25 @@ class MultifrontalFactor {
   }
 
  private:
-  struct Free {
-    void operator()(void* p) const { std::free(p); }
+  // The update matrix of every supernode, null before it is computed and after its parent has used it.
+  struct Updates : std::vector<Scalar*> {
+    explicit Updates(std::size_t count) : std::vector<Scalar*>(count, nullptr) {}
+    ~Updates() {
+      for (Scalar* update : *this) {
+        if (update != nullptr) UpdatePool::release(update);
+      }
+    }
   };
-  using Update = std::unique_ptr<Scalar, Free>;
+  std::size_t update_bytes(Index s) const {
+    return static_cast<std::size_t>(nodes_.below(s)) * nodes_.below(s) * sizeof(Scalar);
+  }
 
   static constexpr Index kPanel = 64;   // columns factorized before the rows below are updated
   static constexpr Index kTile = 192;   // rows and columns of a tile
   static constexpr double kWorthTasks = 4e6;  // multiply-adds in a front that pay for tile tasks
 
   // Steps 1 to 3 above. Returns -1 or the column whose pivot was not positive.
-  Index factor_node(Index s, const Scalar* values, std::vector<Update>& updates, bool alone) {
+  Index factor_node(Index s, const Scalar* values, Updates& updates, UpdatePool& pool, bool alone) {
     const Index first = nodes_.start[s], columns = nodes_.columns(s), below = nodes_.below(s);
     const std::int64_t height = static_cast<std::int64_t>(columns) + below;
     Scalar* block = values_.data() + nodes_.factor_ptr[s];
@@ -232,10 +241,14 @@ class MultifrontalFactor {
 
     Scalar* update = nullptr;
     if (below > 0) {
-      // calloc hands out large blocks already zeroed by the kernel, without writing them a second time.
-      update = static_cast<Scalar*>(std::calloc(static_cast<std::size_t>(below) * below, sizeof(Scalar)));
-      if (update == nullptr) throw std::bad_alloc();
-      updates[s].reset(update);
+      update = static_cast<Scalar*>(pool.take(update_bytes(s)));
+      updates[s] = update;
+      for_chunks(below, 64, tasks, [&](Index begin, Index end) {
+        for (Index j = begin; j < end; ++j) {
+          Scalar* column = update + static_cast<std::int64_t>(j) * below;
+          std::fill(column + j, column + below, Scalar(0));  // only the lower triangle is ever read
+        }
+      });
     }
     for_chunks(columns, 32, tasks, [&](Index begin, Index end) {
       std::fill(block + begin * height, block + end * height, Scalar(0));
@@ -248,8 +261,9 @@ class MultifrontalFactor {
     });
     for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) {
       const Index child = nodes_.child[c];
-      add_update(child, updates[child].get(), columns, below, block, update, tasks);
-      updates[child].reset();
+      add_update(child, updates[child], columns, below, block, update, tasks);
+      pool.give(updates[child], update_bytes(child));
+      updates[child] = nullptr;
     }
 
     for (Index j = 0; j < columns; j += kPanel) {

@@ -110,6 +110,7 @@ add_library(ssolve_bench STATIC
   bench/eigen_pardiso.cpp
   bench/eigen_solvers.cpp
   bench/ladder.cpp
+  bench/our_direct.cpp
   bench/registry.cpp
   bench/variants.cpp
 )
