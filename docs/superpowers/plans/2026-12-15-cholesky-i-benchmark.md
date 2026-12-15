@@ -1,6 +1,6 @@
 # Cholesky solver i benchmark: plan implementacije
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Vlastiti sekvencijalni i paralelni sparse Cholesky za realne i kompleksne HPD matrice, izmjeren protiv Eigenovih `SimplicialLLT` i `PardisoLLT`.
 
@@ -53,8 +53,8 @@ template <class S> void multiply(const LowerCsc<S>& a, const S* x, S* y);       
 template <class S> double relative_residual(const LowerCsc<S>& a, const S* b, const S* x);
 ```
 
-- [ ] Testovi: 2×2 Hermitski primjer daje donji trougao `{2, 1-1i, 3}`; CRLF i prazne linije; imaginarni dijelovi nula → `is_complex == false`, uz `ScalarChoice::Complex` ostaje kompleksna; greške "not Hermitian" (fali drugi trougao, pogrešan znak imaginarnog dijela), "diagonal" (fali, nije realna, nije pozitivna), loš indeks sa brojem linije; MatrixMarket `complex hermitian` i `complex general`.
-- [ ] Implementacija, `ctest -R test_hpd_input` prolazi, commit.
+- [x] Testovi: 2×2 Hermitski primjer daje donji trougao `{2, 1-1i, 3}`; CRLF i prazne linije; imaginarni dijelovi nula → `is_complex == false`, uz `ScalarChoice::Complex` ostaje kompleksna; greške "not Hermitian" (fali drugi trougao, pogrešan znak imaginarnog dijela), "diagonal" (fali, nije realna, nije pozitivna), loš indeks sa brojem linije; MatrixMarket `complex hermitian` i `complex general`.
+- [x] Implementacija, `ctest -R test_hpd_input` prolazi, commit.
 
 ### Task 2: AMD uređivanje
 
@@ -66,8 +66,8 @@ template <class S> double relative_residual(const LowerCsc<S>& a, const S* b, co
 std::vector<Index> amd_order(Index n, const std::int64_t* col_ptr, const Index* row);
 ```
 
-- [ ] Testovi: permutacija za praznu, dijagonalnu, gustu, strelastu i nepovezanu matricu; strelasta matrica daje faktor bez popunjavanja; na `poisson2d:60` i `poisson3d:14` nnz(L) je najviše 10% veći nego kod Eigenovog `AMDOrdering` (test u `test_solvers`, gdje Eigen postoji).
-- [ ] Implementacija po Amestoy, Davis, Duff (1996): kvocijentni graf, približni stepen, apsorpcija elemenata, nerazlučivi čvorovi po hešu, gusti redovi na kraj. Commit.
+- [x] Testovi: permutacija za praznu, dijagonalnu, gustu, strelastu i nepovezanu matricu; strelasta matrica daje faktor bez popunjavanja; na `poisson2d:60` i `poisson3d:14` nnz(L) je najviše 10% veći nego kod Eigenovog `AMDOrdering` (test u `test_solvers`, gdje Eigen postoji).
+- [x] Implementacija po Amestoy, Davis, Duff (1996): kvocijentni graf, približni stepen, apsorpcija elemenata, nerazlučivi čvorovi po hešu, gusti redovi na kraj. Commit.
 
 ### Task 3: Simbolička faza
 
@@ -81,8 +81,8 @@ std::vector<Index> column_counts(...);   // nnz of each column of L with the dia
 struct Supernodes { std::vector<Index> start; std::vector<std::int64_t> row_ptr; std::vector<Index> rows; std::vector<Index> parent; };
 ```
 
-- [ ] Testovi: stablo i brojevi se porede sa gustim simboličkim Choleskyjem na 200 slučajnih malih matrica; više korijena; supernodovi pokrivaju sve kolone tačno jednom.
-- [ ] Implementacija, commit.
+- [x] Testovi: stablo i brojevi se porede sa gustim simboličkim Choleskyjem na 200 slučajnih malih matrica; više korijena; supernodovi pokrivaju sve kolone tačno jednom.
+- [x] Implementacija, commit.
 
 ### Task 4: Sekvencijalna numerička faza i rješavanje
 
@@ -97,15 +97,15 @@ class NotPositiveDefinite : public std::runtime_error { public: Index column; };
 template <class S> class Cholesky { void analyze(const LowerCsc<S>&, const CholeskyOptions& = {}); void factorize(const LowerCsc<S>&); void solve(const S* b, S* x) const; const CholeskyStats& stats() const; };
 ```
 
-- [ ] Testovi za oba načina i oba tipa brojeva: slučajne HPD matrice protiv gustog Choleskyja, `poisson2d`, `poisson3d`, `point27` sa rezidualom ≤ 1e-13, dijagonalna, n = 1, nepovezana, ponovna faktorizacija sa novim vrijednostima, indefinitna baca `NotPositiveDefinite` sa tačnom kolonom originalne matrice, guste operacije za sve veličine 1 do 70 protiv naivne verzije.
-- [ ] Implementacija, commit.
+- [x] Testovi za oba načina i oba tipa brojeva: slučajne HPD matrice protiv gustog Choleskyja, `poisson2d`, `poisson3d`, `point27` sa rezidualom ≤ 1e-13, dijagonalna, n = 1, nepovezana, ponovna faktorizacija sa novim vrijednostima, indefinitna baca `NotPositiveDefinite` sa tačnom kolonom originalne matrice, guste operacije za sve veličine 1 do 70 protiv naivne verzije.
+- [x] Implementacija, commit.
 
 ### Task 5: Paralelna numerička faza
 
 **Files:** Modify `src/cholesky/cholesky.cpp`; Test `tests/test_cholesky_omp.cpp`
 
-- [ ] Testovi: faktor i rješenje bit po bit isti za 1, 2, 3, 4, 8 niti i za sekvencijalni multifrontalni način; `NotPositiveDefinite` iz taska stiže do pozivaoca; 50 ponavljanja na maloj matrici sa mnogo podstabala.
-- [ ] Taskovi po stablu sa atomskim brojačem djece, pločice u velikim frontovima, paralelno rješavanje. Commit.
+- [x] Testovi: faktor i rješenje bit po bit isti za 1, 2, 3, 4, 8 niti i za sekvencijalni multifrontalni način; `NotPositiveDefinite` iz taska stiže do pozivaoca; 50 ponavljanja na maloj matrici sa mnogo podstabala.
+- [x] Taskovi po stablu sa atomskim brojačem djece, pločice u velikim frontovima, paralelno rješavanje. Commit.
 
 ### Task 6: Benchmark četiri varijante
 
@@ -115,5 +115,5 @@ template <class S> class Cholesky { void analyze(const LowerCsc<S>&, const Chole
 
 **Interfaces:** `bench_direct --matrix SPEC --solver eigen-simplicial|eigen-pardiso|ours-cholesky|eigen-cg|ours-cg --threads N --repeat R --scalar auto|complex` ispisuje CSV red po ponavljanju sa kolonama iz dizajna 6.4. `scripts/compare.py --build DIR --data-dir DIR --out CSV [--quick] [--threads 1,2,4]` pokreće sve i ispisuje tabelu.
 
-- [ ] Testovi: `eigen-simplicial` i `ours-cholesky` se slažu na `poisson2d:30` do 1e-10; `compare.py` na maloj generisanoj matrici pravi CSV sa svim kolonama; premalo memorije daje `skipped` sa potrebnom količinom; build bez MKL-a radi i `eigen-pardiso` kaže kako se uključuje.
-- [ ] Implementacija, prvo poređenje na tri `pegase` matrice, commit.
+- [x] Testovi: `eigen-simplicial` i `ours-cholesky` se slažu na `poisson2d:30` do 1e-10; `compare.py` na maloj generisanoj matrici pravi CSV sa svim kolonama; premalo memorije daje `skipped` sa potrebnom količinom; build bez MKL-a radi i `eigen-pardiso` kaže kako se uključuje.
+- [x] Implementacija, prvo poređenje na tri `pegase` matrice, commit.

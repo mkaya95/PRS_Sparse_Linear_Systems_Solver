@@ -10,16 +10,18 @@
 // L11 and L21 are stored in place as the block of s in L. F22 lives from step 1 of s to step 1 of its parent.
 //
 // Parallelism (OpenMP tasks):
-//   - Over the tree. Small subtrees are one task each. Above them a node becomes a task when its last child
+//   - Over the tree. Small subtrees are one task each. Above them a node starts when its last child
 //     finishes, counted by an atomic. A node only writes its own front, so there are no locks.
 //   - Inside a large front, whose steps are split into tiles. Near the root few nodes are left, and they
 //     hold most of the arithmetic.
 // Neither the order of the additions nor the tiles depend on the threads, so the factor does not either.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <new>
+#include <utility>
 #include <vector>
 
 #include "dense_kernels.hpp"
@@ -85,43 +87,74 @@ class TreeTasks {
     for (Index s = 0; s < nodes.size(); ++s) {
       waiting[s].store(static_cast<Index>(nodes.child_ptr[s + 1] - nodes.child_ptr[s]), std::memory_order_relaxed);
     }
+    const Walk<Visit> walk{this, &nodes, &visit, waiting.data()};
 #pragma omp parallel
 #pragma omp single
-    for (const Index s : leaves_) spawn_up(nodes, visit, waiting, s);
+    for (const Index s : leaves_) spawn_up(walk, s);
   }
   template <class Visit>
   void down(const Supernodes& nodes, const Visit& visit) const {
+    const Walk<Visit> walk{this, &nodes, &visit, nullptr};
 #pragma omp parallel
 #pragma omp single
-    for (const Index s : roots_) spawn_down(nodes, visit, s);
+    for (const Index s : roots_) spawn_down(walk, s);
   }
 
  private:
+  // What a task needs. Each task has its own copy: a task can outlive the one that created it, so it must
+  // not refer to that one's variables.
   template <class Visit>
-  void spawn_up(const Supernodes& nodes, const Visit& visit, std::vector<std::atomic<Index>>& waiting,
-                Index s) const {
-#pragma omp task default(shared) firstprivate(s)
-    {
-      if (in_subtree_[s]) {
-        for (Index k = first_[s]; k <= s; ++k) visit(k, false);
-      } else {
-        visit(s, true);
-      }
-      const Index up = nodes.parent[s];
-      if (up >= 0 && waiting[up].fetch_sub(1, std::memory_order_acq_rel) == 1) spawn_up(nodes, visit, waiting, up);
-    }
+  struct Walk {
+    const TreeTasks* tasks;
+    const Supernodes* nodes;
+    const Visit* visit;
+    std::atomic<Index>* waiting;  // unfinished children of every node
+  };
+
+  // Runs the unit of s: its whole subtree, or s alone.
+  template <class Visit>
+  static void visit_up(const Walk<Visit>& walk, Index s) {
+    if (!walk.tasks->in_subtree_[s]) return (*walk.visit)(s, true);
+    for (Index k = walk.tasks->first_[s]; k <= s; ++k) (*walk.visit)(k, false);
   }
   template <class Visit>
-  void spawn_down(const Supernodes& nodes, const Visit& visit, Index s) const {
-#pragma omp task default(shared) firstprivate(s)
+  static void visit_down(const Walk<Visit>& walk, Index s) {
+    if (!walk.tasks->in_subtree_[s]) return (*walk.visit)(s, true);
+    for (Index k = s; k >= walk.tasks->first_[s]; --k) (*walk.visit)(k, false);
+  }
+
+  // The task that finishes the last child of a node goes on with the node itself.
+  template <class Visit>
+  static void spawn_up(Walk<Visit> walk, Index s) {
+#pragma omp task default(none) firstprivate(walk, s)
     {
-      if (in_subtree_[s]) {
-        for (Index k = s; k >= first_[s]; --k) visit(k, false);
-      } else {
-        visit(s, true);
-        for (std::int64_t c = nodes.child_ptr[s]; c < nodes.child_ptr[s + 1]; ++c) {
-          spawn_down(nodes, visit, nodes.child[c]);
+      const std::vector<Index>& parent = walk.nodes->parent;
+      visit_up(walk, s);
+      while (parent[s] >= 0 && walk.waiting[parent[s]].fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        s = parent[s];
+        visit_up(walk, s);
+      }
+    }
+  }
+  // The task of a node goes on with its largest child and leaves the others to new tasks. OpenMP may run a
+  // new task at once, inside this one. As those are never the largest child, that nests at most log₂(nodes)
+  // deep, also in a tree that is one long chain.
+  template <class Visit>
+  static void spawn_down(Walk<Visit> walk, Index s) {
+#pragma omp task default(none) firstprivate(walk, s)
+    {
+      const Supernodes& nodes = *walk.nodes;
+      const std::vector<Index>& first = walk.tasks->first_;
+      while (true) {
+        visit_down(walk, s);
+        if (walk.tasks->in_subtree_[s] || nodes.child_ptr[s] == nodes.child_ptr[s + 1]) break;
+        Index largest = nodes.child[nodes.child_ptr[s]];
+        for (std::int64_t c = nodes.child_ptr[s] + 1; c < nodes.child_ptr[s + 1]; ++c) {
+          Index other = nodes.child[c];
+          if (other - first[other] > largest - first[largest]) std::swap(largest, other);
+          spawn_down(walk, other);
         }
+        s = largest;
       }
     }
   }

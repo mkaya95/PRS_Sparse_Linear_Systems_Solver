@@ -1,5 +1,6 @@
 """Tests for the benchmark scripts. Usage: test_scripts.py BUILD_DIR"""
 import csv
+import hashlib
 import http.server
 import io
 import json
@@ -645,7 +646,7 @@ class DownloadFallback(unittest.TestCase):
             info = tarfile.TarInfo("tiny/tiny.mtx")
             info.size = len(self.MTX)
             tar.addfile(info, io.BytesIO(self.MTX))
-        archive = buffer.getvalue()
+        archive = self.archive = buffer.getvalue()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -681,6 +682,19 @@ class DownloadFallback(unittest.TestCase):
             with self.assertRaises(urllib.error.URLError):
                 download_matrices.fetch(self.ENTRY, d)
             self.assertFalse(pathlib.Path(d, "tiny.mtx").exists())
+
+    def test_the_professors_files_are_checked_and_not_downloaded_twice(self):
+        self.addCleanup(setattr, download_matrices, "DRIVE_URL", download_matrices.DRIVE_URL)
+        download_matrices.DRIVE_URL = self.base + "/mirror/{drive_id}"
+        archive = self.archive
+        entry = {"file": "mala_complex.txt", "drive_id": "any", "sha256": hashlib.sha256(archive).hexdigest()}
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(download_matrices.fetch_professor(entry, d))
+            self.assertEqual(pathlib.Path(d, "mala_complex.txt").read_bytes(), archive)
+            self.assertFalse(download_matrices.fetch_professor(entry, d))
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                download_matrices.fetch_professor({**entry, "file": "druga.txt", "sha256": "0" * 64}, d)
+            self.assertEqual(os.listdir(d), ["mala_complex.txt"])
 
 
 class BuildInfo(unittest.TestCase):
