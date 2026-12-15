@@ -2,7 +2,7 @@
 
 Ovaj vodič služi za prezentovanje faze paralelizacije: šta je urađeno, kako je urađeno i kakvi su rezultati. Prati ga slajd po slajd: za svaki slajd piše šta reći, šta pokazati i koje brojeve navesti. Na kraju su pitanja koja profesor može postaviti, komande za demo i mogući plan za dalje.
 
-Detalji na engleskom, za tim i za provjeru: [plan](openmp-plan.md) (kako smo odlučili), [rezultati](results/openmp-i5-1335U-linux.md) (sva mjerenja). Sirovi podaci: `results/i5-1335U-linux/parallel/` i `results/i5-1335U-linux/vtune-methods/parallel/`.
+Detalji: [kako rade solveri](kako-radi.md) (kako smo odlučili) i [rezultati](results/openmp-i5-1335U-linux.md) (sva mjerenja, na engleskom). Sirovi podaci: `results/i5-1335U-linux/parallel/`. VTune izvještaji su u [starijoj verziji repozitorija](https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver/tree/prije-ciscenja/results/i5-1335U-linux/vtune-methods/parallel).
 
 Sva mjerenja: laptop sa i5-1335U (2 performansne jezgre sa po 2 niti, 8 efikasnih jezgri), Ubuntu 24.04, GCC 13.3, na struji. Glavna matrica `thermal2` (1.228.045 redova, 8.580.313 nenultih elemenata), plus pet manjih za provjeru tačnosti.
 

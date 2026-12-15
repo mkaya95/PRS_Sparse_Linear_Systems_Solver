@@ -15,7 +15,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(SSOLVE_NATIVE "Compile for this machine's CPU with -march=native" ON)
-option(SSOLVE_OPENMP "Build the OpenMP backends with threads (docs/openmp-plan.md); OFF runs them on one thread" ON)
+option(SSOLVE_OPENMP "Build the OpenMP backends with threads; OFF runs them on one thread" ON)
 set(SSOLVE_EIGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/eigen" CACHE PATH "Eigen checkout to benchmark against")
 
 # Same flags for our code and Eigen, so comparisons are fair.

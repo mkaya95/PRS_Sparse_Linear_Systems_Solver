@@ -1,6 +1,6 @@
 // The sequential SELL-C-σ backend. The vector kernels are the CSR backend's (seq_vectors.hpp).
 //
-// The SpMV is Listing 4 of Kreutzer et al. 2014 (docs/papers/01_Kreutzer2014_SELL-C-sigma.pdf),
+// The SpMV is Listing 4 of Kreutzer et al. 2014 (arXiv:1307.6209),
 // written there for C = 4 and here for any C as a compile-time constant, so the C rows of a chunk
 // become one vector loop. The paper stores y in sorted order; this writes each row's sum to its
 // original index instead, so every vector the solver sees stays in the original order.

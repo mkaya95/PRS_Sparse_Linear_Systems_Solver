@@ -1,4 +1,4 @@
-// SELL-C-σ storage (Kreutzer et al. 2014, docs/papers/01_Kreutzer2014_SELL-C-sigma.pdf).
+// SELL-C-σ storage (Kreutzer et al. 2014, arXiv:1307.6209).
 //
 // Rows are sorted by length, longest first, inside each window of σ rows, then cut into chunks of C
 // rows. Each chunk is as wide as its longest row and stored column by column, so the C rows of a chunk
