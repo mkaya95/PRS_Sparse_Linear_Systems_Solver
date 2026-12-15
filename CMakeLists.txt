@@ -55,6 +55,8 @@ add_library(ssolve STATIC
   src/backends/seq/seq_backend.cpp
   src/backends/seq/sell_backend.cpp
   src/cholesky/amd_order.cpp
+  src/cholesky/graph.cpp
+  src/cholesky/nested_dissection.cpp
   src/cholesky/cholesky.cpp
   src/cholesky/lower_csc.cpp
   src/cholesky/symbolic.cpp

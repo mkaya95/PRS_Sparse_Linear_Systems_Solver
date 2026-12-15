@@ -39,6 +39,14 @@ int max_threads() {
 #endif
 }
 
+int thread_id() {
+#ifdef _OPENMP
+  return omp_get_thread_num();
+#else
+  return 0;
+#endif
+}
+
 std::string openmp_environment() {
   std::string text;
   for (const char* name : {"OMP_PLACES", "OMP_PROC_BIND", "OMP_SCHEDULE", "OMP_WAIT_POLICY", "GOMP_SPINCOUNT"}) {

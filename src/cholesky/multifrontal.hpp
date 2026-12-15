@@ -168,24 +168,30 @@ class TreeTasks {
 template <class Scalar>
 class MultifrontalFactor {
  public:
-  void analyze(const PermutedTriangle& lower, const std::vector<Index>& parent, const std::vector<Index>& count,
-               int threads) {
-    nodes_ = find_supernodes(lower, parent, count);
+  // lower is the lower triangle of P A Pᵀ in the numbering of the supernodes.
+  void analyze(Supernodes nodes, PermutedTriangle lower, int threads) {
+    nodes_ = std::move(nodes);
     threads_ = threads;
     if (threads > 1) tasks_ = TreeTasks(nodes_, threads);
     values_ = {};
 
     // Where every entry of A goes in L: A's column j is column j of its supernode's block.
-    entry_ptr_ = lower.ptr;
-    entry_source_ = lower.source;
-    entry_place_.resize(lower.index.size());
-    std::vector<Index> position(parent.size());
-    for (Index s = 0; s < nodes_.size(); ++s) {
-      const Index first = nodes_.start[s], columns = nodes_.columns(s);
-      for (Index j = 0; j < columns; ++j) position[first + j] = j;
-      for (Index k = 0; k < nodes_.below(s); ++k) position[nodes_.rows[nodes_.row_ptr[s] + k]] = columns + k;
-      for (std::int64_t p = lower.ptr[first]; p < lower.ptr[first + columns]; ++p) {
-        entry_place_[p] = position[lower.index[p]];
+    entry_ptr_ = std::move(lower.ptr);
+    entry_source_ = std::move(lower.source);
+    entry_place_ = std::move(lower.index);
+    std::vector<AlignedArray<Index>> positions;  // in the current front, of every row. One array per thread
+    for (int t = 0; t < threads; ++t) positions.emplace_back(static_cast<std::size_t>(nodes_.start.back()));
+#pragma omp parallel num_threads(threads) if (threads > 1)
+    {
+      Index* const position = positions[thread_id()].data();
+#pragma omp for schedule(dynamic, 64)
+      for (Index s = 0; s < nodes_.size(); ++s) {
+        const Index first = nodes_.start[s], columns = nodes_.columns(s);
+        for (Index j = 0; j < columns; ++j) position[first + j] = j;
+        for (Index k = 0; k < nodes_.below(s); ++k) position[nodes_.rows[nodes_.row_ptr[s] + k]] = columns + k;
+        for (std::int64_t p = entry_ptr_[first]; p < entry_ptr_[first + columns]; ++p) {
+          entry_place_[p] = position[entry_place_[p]];
+        }
       }
     }
   }

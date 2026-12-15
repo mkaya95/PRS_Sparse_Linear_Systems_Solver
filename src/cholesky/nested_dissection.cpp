@@ -1,0 +1,563 @@
+// Separators are found on several scales (B. Hendrickson, E. Rothberg, SIAM J. Sci. Comput. 20(2), 1998;
+// G. Karypis, V. Kumar, SIAM J. Sci. Comput. 20(1), 1998):
+//
+//   1. coarsen: two or three neighbours become one vertex, again and again, until only tens are left;
+//   2. split that small graph: grow one half from several starting vertices and keep the best separator;
+//   3. go back: at every scale the separator of the coarser graph is a separator here too, only a thick one.
+//      Moving single vertices out of it makes it thin again (the local search of C. Fiduccia, R. Mattheyses).
+//
+// Written from the papers.
+#include "nested_dissection.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <new>
+#include <numeric>
+#include <utility>
+
+#include "amd_order.hpp"
+
+namespace ssolve::cholesky {
+
+namespace {
+
+constexpr Index kNone = -1;
+constexpr Index kCoarsest = 60;        // vertices at which coarsening stops
+constexpr int kGroup = 4;              // vertices that become one, at most
+constexpr int kStarts = 10;            // halves grown on the coarsest graph
+constexpr double kLargestHalf = 0.58;  // of the total weight
+constexpr int kSweeps = 6;             // local searches per scale, at most
+constexpr std::int64_t kLeafRows = 3000;  // pieces up to this size get minimum degree
+constexpr int kMaxDepth = 40;          // of the recursion, also when the halves are very uneven
+
+// A linear congruential generator, started the same way every time, so that the ordering is reproducible.
+class Random {
+ public:
+  Index below(Index count) {
+    state_ = state_ * 1664525u + 1013904223u;
+    return static_cast<Index>((static_cast<std::uint64_t>(state_) * static_cast<std::uint32_t>(count)) >> 32);
+  }
+
+ private:
+  std::uint32_t state_ = 12345;
+};
+
+std::int64_t total_weight(const Graph& g) {
+  return std::accumulate(g.weight.begin(), g.weight.end(), std::int64_t{0});
+}
+
+struct WeightedGraph {
+  Graph graph;
+  std::vector<Index> edge_weight;  // how many edges of the original graph each entry of adj stands for
+};
+
+// Calls visit(neighbour, weight of the edge) for every neighbour of v. Without edge weights all are 1.
+template <class Visit>
+void for_neighbours(const Graph& g, const std::vector<Index>& edge_weight, Index v, const Visit& visit) {
+  const Index* const adj = g.adj.data();
+  const std::int64_t begin = g.ptr[v], end = g.ptr[v + 1];
+  if (edge_weight.empty()) {
+    for (std::int64_t k = begin; k < end; ++k) visit(adj[k], 1);
+  } else {
+    const Index* const weight = edge_weight.data();
+    for (std::int64_t k = begin; k < end; ++k) visit(adj[k], weight[k]);
+  }
+}
+
+// ---- 1. Coarsening ---------------------------------------------------------------------------------------------
+
+// Every vertex once, shuffled inside blocks. On a regular mesh the natural order would always join the same
+// direction, which makes long thin vertices and poor separators. A shuffle of everything would lose the caches.
+std::vector<Index> shuffled_in_blocks(Index n) {
+  constexpr Index kBlock = 4096;
+  std::vector<Index> order(static_cast<std::size_t>(n));
+  std::iota(order.begin(), order.end(), 0);
+  Random random;
+  for (Index begin = 0; begin < n; begin += kBlock) {
+    for (Index i = std::min(kBlock, n - begin) - 1; i > 0; --i) {
+      std::swap(order[begin + i], order[begin + random.below(i + 1)]);
+    }
+  }
+  return order;
+}
+
+struct Groups {
+  std::vector<Index> of;       // the group of each vertex: a vertex of the coarser graph
+  std::vector<Index> weight;   // of each group
+
+  Index count() const { return static_cast<Index>(weight.size()); }
+};
+
+// Small groups of neighbours. Each vertex joins the group, or the single vertex, it has the heaviest edge to.
+Groups group_neighbours(const Graph& g, const std::vector<Index>& edge_weight, Index heaviest) {
+  const Index n = g.size();
+  Groups groups;
+  groups.of.assign(static_cast<std::size_t>(n), kNone);
+  groups.weight.reserve(static_cast<std::size_t>(n / 2));
+  std::vector<signed char> members;
+  members.reserve(static_cast<std::size_t>(n / 2));
+  std::vector<Index> waiting;  // per vertex, a group next to it that is still one single vertex
+  for (const Index v : shuffled_in_blocks(n)) {
+    if (groups.of[v] != kNone) continue;
+    Index best = kNone, best_edges = 0, best_weight = 0, hub = kNone, hub_edges = 0;
+    for_neighbours(g, edge_weight, v, [&](Index u, Index edges) {
+      if (edges > hub_edges) {
+        hub = u;
+        hub_edges = edges;
+      }
+      if (edges < best_edges) return;
+      const Index group = groups.of[u];
+      if (group != kNone && members[group] >= kGroup) return;
+      const Index weight = group == kNone ? g.weight[u] : groups.weight[group];
+      if (weight + g.weight[v] > heaviest || (edges == best_edges && weight >= best_weight)) return;
+      best = u;
+      best_edges = edges;
+      best_weight = weight;
+    });
+    Index group = best == kNone ? kNone : groups.of[best];
+    if (best == kNone && hub != kNone) {
+      // Around a vertex with many neighbours most of them find no room. They can also pair up with each other.
+      if (waiting.empty()) waiting.assign(static_cast<std::size_t>(n), kNone);
+      group = std::exchange(waiting[hub], kNone);
+      if (group != kNone && groups.weight[group] + g.weight[v] > heaviest) group = kNone;
+      if (group == kNone) waiting[hub] = groups.count();
+    }
+    if (group == kNone) {
+      group = groups.count();
+      groups.weight.push_back(0);
+      members.push_back(0);
+      if (best != kNone) {
+        groups.of[best] = group;
+        groups.weight[group] = g.weight[best];
+        members[group] = 1;
+      }
+    }
+    groups.of[v] = group;
+    groups.weight[group] += g.weight[v];
+    ++members[group];
+  }
+  return groups;
+}
+
+WeightedGraph contract(const Graph& g, const std::vector<Index>& edge_weight, const Groups& groups) {
+  const Index count = groups.count();
+  std::vector<Index> member_ptr(static_cast<std::size_t>(count) + 1, 0);
+  for (const Index c : groups.of) ++member_ptr[c + 1];
+  for (Index c = 0; c < count; ++c) member_ptr[c + 1] += member_ptr[c];
+  std::vector<Index> member(groups.of.size());
+  {
+    std::vector<Index> fill(member_ptr.begin(), member_ptr.end() - 1);
+    for (Index v = 0; v < g.size(); ++v) member[fill[groups.of[v]]++] = v;
+  }
+
+  WeightedGraph out;
+  Graph& small = out.graph;
+  small.weight = groups.weight;
+  small.ptr.reserve(static_cast<std::size_t>(count) + 1);
+  small.ptr.push_back(0);
+  small.adj.reserve(g.adj.size() / 2);
+  out.edge_weight.reserve(g.adj.size() / 2);
+  // The neighbours of the current group, and what its edges to each group add up to so far, 0 if not a neighbour.
+  std::vector<Index> edges_to(static_cast<std::size_t>(count), 0);
+  // One more than there can be, because an entry is written before it is known whether it is new.
+  std::vector<Index> neighbours(static_cast<std::size_t>(count) + 1);
+  const Index* const group_of = groups.of.data();
+  for (Index c = 0; c < count; ++c) {
+    Index found = 0;
+    for (Index m = member_ptr[c]; m < member_ptr[c + 1]; ++m) {
+      for_neighbours(g, edge_weight, member[m], [&, sum = edges_to.data(), list = neighbours.data()](Index u, Index w) {
+        const Index d = group_of[u];
+        list[found] = d;  // counted only if it is new, so that there is no branch to mispredict
+        found += sum[d] == 0;
+        sum[d] += w;
+      });
+    }
+    for (Index i = 0; i < found; ++i) {
+      const Index d = neighbours[i];
+      const Index sum = std::exchange(edges_to[d], 0);
+      if (d == c) continue;
+      small.adj.push_back(d);
+      out.edge_weight.push_back(sum);
+    }
+    small.ptr.push_back(static_cast<std::int64_t>(small.adj.size()));
+  }
+  return out;
+}
+
+// ---- 2 and 3. Moving vertices out of the separator -------------------------------------------------------------
+
+// A split of a graph and the moves that improve it. A vertex of the separator can move into one half. Its
+// neighbours in the other half must then enter the separator, so the gain of the move is its own weight minus
+// theirs.
+class Split {
+ public:
+  Split(const Graph& graph, std::vector<Part> part) : g_(graph), part_(std::move(part)) {
+    const std::size_t n = static_cast<std::size_t>(graph.size());
+    for (int side : {0, 1}) across_[side].resize(n);
+    moved_.assign(n, 0);
+    for (Index v = 0; v < graph.size(); ++v) {
+      weight_[part_[v]] += graph.weight[v];
+      if (part_[v] == kSeparator) separator_.push_back(v);
+    }
+    total_ = weight_[0] + weight_[1] + weight_[2];
+    for (const Index v : separator_) weigh_neighbours(v);
+  }
+
+  std::int64_t separator_weight() const { return weight_[kSeparator]; }
+  std::vector<Part> take() { return std::move(part_); }
+
+  // Smaller is better. A split that is too uneven is worse than any other.
+  double cost() const {
+    const double uneven = static_cast<double>(std::max(weight_[0], weight_[1])) / static_cast<double>(total_);
+    return static_cast<double>(weight_[kSeparator]) * (1.0 + uneven) +
+           (uneven > kLargestHalf ? (uneven - kLargestHalf) * 1e3 * static_cast<double>(total_) : 0.0);
+  }
+
+  // From everything on the right: moves the cheapest vertices to the left until it has half of the weight.
+  void grow(Index start) {
+    pull_into_separator(start, kRight);
+    begin_sweep();
+    Index next = 0;
+    while (weight_[kLeft] < weight_[kRight]) {
+      Index v = pop(kLeft);
+      if (v == kNone) {  // a connected part is used up: go on with another
+        while (next < g_.size() && part_[next] != kRight) ++next;
+        if (next == g_.size()) break;
+        pull_into_separator(next, kRight);
+        v = next;
+      }
+      move(v, kLeft);
+    }
+    forget_moves();
+  }
+
+  // Local search: the best moves one after the other, also losing ones, then back to the best split seen.
+  void improve() {
+    for (int sweep = 0; sweep < kSweeps; ++sweep) {
+      const double before = cost();
+      double best = before;
+      std::size_t kept = 0;
+      const std::size_t patience = std::clamp<std::size_t>(separator_.size() / 2, 30, 250);
+      begin_sweep();
+      while (moves_.size() < kept + patience) {
+        const int side = choose_side();
+        if (side < 0) break;
+        move(pop(side), static_cast<Part>(side));
+        if (cost() < best) {
+          best = cost();
+          kept = moves_.size();
+        }
+      }
+      while (moves_.size() > kept) undo();
+      forget_moves();
+      if (best > before * (1.0 - 1e-3)) break;
+    }
+  }
+
+ private:
+  struct Candidate {
+    Index gain;
+    Index vertex;
+    bool operator<(const Candidate& other) const {
+      return gain != other.gain ? gain < other.gain : vertex > other.vertex;
+    }
+  };
+  struct Move {
+    Index vertex;
+    Part to;
+    std::size_t pulled;  // where the vertices it pulled into the separator start in pulled_
+  };
+
+  Index gain(Index v, int side) const { return g_.weight[v] - across_[1 - side][v]; }
+
+  // across_[s][v]: the weight of v's neighbours in half s. Kept for the vertices of the separator.
+  void weigh_neighbours(Index v) {
+    Index weight[3] = {0, 0, 0};
+    for (std::int64_t k = g_.ptr[v]; k < g_.ptr[v + 1]; ++k) weight[part_[g_.adj[k]]] += g_.weight[g_.adj[k]];
+    across_[0][v] = weight[0];
+    across_[1][v] = weight[1];
+  }
+
+  void push(Index v, int side) {
+    queue_[side].push_back({gain(v, side), v});
+    std::push_heap(queue_[side].begin(), queue_[side].end());
+  }
+  // Removes candidates whose vertex has moved or changed its gain since. It was pushed again then.
+  void drop_outdated(int side) {
+    std::vector<Candidate>& queue = queue_[side];
+    while (!queue.empty()) {
+      const Candidate top = queue.front();
+      if (part_[top.vertex] == kSeparator && moved_[top.vertex] != sweep_ && gain(top.vertex, side) == top.gain) return;
+      std::pop_heap(queue.begin(), queue.end());
+      queue.pop_back();
+    }
+  }
+  Index pop(int side) {
+    drop_outdated(side);
+    std::vector<Candidate>& queue = queue_[side];
+    if (queue.empty()) return kNone;
+    const Index v = queue.front().vertex;
+    std::pop_heap(queue.begin(), queue.end());
+    queue.pop_back();
+    return v;
+  }
+
+  void begin_sweep() {
+    ++sweep_;
+    std::size_t to = 0;
+    for (const Index v : separator_) {
+      if (part_[v] == kSeparator && moved_[v] != sweep_) {
+        separator_[to++] = v;
+        moved_[v] = sweep_;  // only to find duplicates
+      }
+    }
+    separator_.resize(to);
+    ++sweep_;
+    for (int side : {0, 1}) {
+      queue_[side].clear();
+      for (const Index v : separator_) queue_[side].push_back({gain(v, side), v});
+      std::make_heap(queue_[side].begin(), queue_[side].end());
+    }
+  }
+
+  // The side with the better first candidate that has room for it, or -1.
+  int choose_side() {
+    int best = -1;
+    Index best_gain = 0;
+    for (int side : {0, 1}) {
+      drop_outdated(side);
+      if (queue_[side].empty()) continue;
+      const Candidate& top = queue_[side].front();
+      const std::int64_t after = weight_[side] + g_.weight[top.vertex];
+      if (after > weight_[1 - side] && static_cast<double>(after) > kLargestHalf * static_cast<double>(total_)) continue;
+      const bool better = top.gain > best_gain || (top.gain == best_gain && weight_[side] < weight_[1 - side]);
+      if (best < 0 || better) {
+        best = side;
+        best_gain = top.gain;
+      }
+    }
+    return best;
+  }
+
+  void pull_into_separator(Index u, Part from) {
+    part_[u] = kSeparator;
+    weight_[from] -= g_.weight[u];
+    weight_[kSeparator] += g_.weight[u];
+    separator_.push_back(u);
+    weigh_neighbours(u);
+    pulled_.push_back(u);
+    for (std::int64_t k = g_.ptr[u]; k < g_.ptr[u + 1]; ++k) {
+      const Index x = g_.adj[k];
+      if (part_[x] != kSeparator) continue;
+      across_[from][x] -= g_.weight[u];
+      if (moved_[x] != sweep_) push(x, 1 - from);
+    }
+    if (moved_[u] != sweep_) {
+      push(u, 0);
+      push(u, 1);
+    }
+  }
+
+  void move(Index v, Part to) {
+    const Part from = to == kLeft ? kRight : kLeft;
+    moves_.push_back({v, to, pulled_.size()});
+    moved_[v] = sweep_;
+    part_[v] = to;
+    weight_[kSeparator] -= g_.weight[v];
+    weight_[to] += g_.weight[v];
+    for (std::int64_t k = g_.ptr[v]; k < g_.ptr[v + 1]; ++k) {
+      const Index u = g_.adj[k];
+      if (part_[u] == kSeparator) {
+        across_[to][u] += g_.weight[v];
+        if (moved_[u] != sweep_) push(u, from);
+      } else if (part_[u] == from) {
+        pull_into_separator(u, from);
+      }
+    }
+  }
+
+  void undo() {
+    const Move last = moves_.back();
+    moves_.pop_back();
+    const Part from = last.to == kLeft ? kRight : kLeft;
+    while (pulled_.size() > last.pulled) {
+      const Index u = pulled_.back();
+      pulled_.pop_back();
+      part_[u] = from;
+      weight_[kSeparator] -= g_.weight[u];
+      weight_[from] += g_.weight[u];
+      for (std::int64_t k = g_.ptr[u]; k < g_.ptr[u + 1]; ++k) {
+        if (part_[g_.adj[k]] == kSeparator) across_[from][g_.adj[k]] += g_.weight[u];
+      }
+    }
+    part_[last.vertex] = kSeparator;
+    weight_[last.to] -= g_.weight[last.vertex];
+    weight_[kSeparator] += g_.weight[last.vertex];
+    separator_.push_back(last.vertex);
+    weigh_neighbours(last.vertex);
+    for (std::int64_t k = g_.ptr[last.vertex]; k < g_.ptr[last.vertex + 1]; ++k) {
+      if (part_[g_.adj[k]] == kSeparator) across_[last.to][g_.adj[k]] -= g_.weight[last.vertex];
+    }
+  }
+  void forget_moves() {
+    moves_.clear();
+    pulled_.clear();
+  }
+
+  const Graph& g_;
+  std::vector<Part> part_;
+  std::int64_t weight_[3] = {0, 0, 0};
+  std::int64_t total_ = 0;
+  std::vector<Index> across_[2];
+  std::vector<Index> separator_;      // may hold vertices that have left it, and duplicates
+  std::vector<Candidate> queue_[2];   // heaps of the moves into each half
+  std::vector<int> moved_;            // the sweep in which a vertex moved. Each moves once per sweep
+  int sweep_ = 0;
+  std::vector<Move> moves_;           // of this sweep
+  std::vector<Index> pulled_;
+};
+
+std::vector<Part> split_coarsest(const Graph& g) {
+  std::vector<Part> best;
+  double best_cost = 0.0;
+  Random random;
+  for (int start = 0; start < std::min<Index>(kStarts, g.size()); ++start) {
+    Split split(g, std::vector<Part>(static_cast<std::size_t>(g.size()), kRight));
+    split.grow(random.below(g.size()));
+    split.improve();
+    const double cost = split.cost();
+    if (best.empty() || cost < best_cost) {
+      best_cost = cost;
+      best = split.take();
+    }
+  }
+  return best;
+}
+
+}  // namespace
+
+std::vector<Part> find_separator(const Graph& graph) {
+  if (graph.size() == 0) return {};
+  // A vertex heavier than this could not be in either half of an even split.
+  const Index heaviest = static_cast<Index>(std::max<std::int64_t>(1, 3 * total_weight(graph) / (2 * kCoarsest)));
+  struct Scale {
+    std::vector<Index> coarse;  // the vertex here of every vertex one scale finer
+    WeightedGraph weighted;
+  };
+  std::vector<Scale> scales;
+  const std::vector<Index> all_ones;
+  const auto graph_at = [&](std::size_t scale) -> const Graph& {  // 0 is the given graph
+    return scale == 0 ? graph : scales[scale - 1].weighted.graph;
+  };
+  while (graph_at(scales.size()).size() > kCoarsest) {
+    const Graph& fine = graph_at(scales.size());
+    const std::vector<Index>& edge_weight = scales.empty() ? all_ones : scales.back().weighted.edge_weight;
+    Groups groups = group_neighbours(fine, edge_weight, heaviest);
+    if (groups.count() > 0.95 * fine.size()) break;
+    WeightedGraph smaller = contract(fine, edge_weight, groups);
+    scales.push_back({std::move(groups.of), std::move(smaller)});
+  }
+  std::vector<Part> part = split_coarsest(graph_at(scales.size()));
+  while (!scales.empty()) {
+    const std::vector<Index> coarse = std::move(scales.back().coarse);
+    scales.pop_back();
+    std::vector<Part> finer(coarse.size());
+    for (std::size_t v = 0; v < coarse.size(); ++v) finer[v] = part[coarse[v]];
+    Split split(graph_at(scales.size()), std::move(finer));
+    split.improve();
+    part = split.take();
+  }
+  return part;
+}
+
+namespace {
+
+// The subgraph of one half. vertex maps its vertices to those of the whole graph.
+struct Piece {
+  Graph graph;
+  std::vector<Index> vertex;
+};
+
+Piece extract(const Piece& whole, const std::vector<Part>& part, Part side, std::vector<Index>& number) {
+  Piece out;
+  const Graph& g = whole.graph;
+  std::int64_t entries = 0;
+  for (Index v = 0; v < g.size(); ++v) {
+    if (part[v] != side) continue;
+    number[v] = static_cast<Index>(out.vertex.size());
+    out.vertex.push_back(whole.vertex[v]);
+    out.graph.weight.push_back(g.weight[v]);
+    entries += g.ptr[v + 1] - g.ptr[v];
+  }
+  out.graph.ptr.reserve(out.vertex.size() + 1);
+  out.graph.ptr.push_back(0);
+  out.graph.adj.reserve(static_cast<std::size_t>(entries));
+  for (Index v = 0; v < g.size(); ++v) {
+    if (part[v] != side) continue;
+    for (std::int64_t k = g.ptr[v]; k < g.ptr[v + 1]; ++k) {
+      if (part[g.adj[k]] == side) out.graph.adj.push_back(number[g.adj[k]]);
+    }
+    out.graph.ptr.push_back(static_cast<std::int64_t>(out.graph.adj.size()));
+  }
+  return out;
+}
+
+// Writes the order of the piece to order[0 .. its size - 1]. A task for one half, the other goes on here.
+void dissect(Piece piece, Index* order, int depth, std::atomic<bool>& out_of_memory) {
+  const Index n = piece.graph.size();
+  const auto finish = [&] {
+    const std::vector<Index> local = amd_order(piece.graph);
+    for (Index k = 0; k < n; ++k) order[k] = piece.vertex[local[k]];
+  };
+  if (depth == kMaxDepth || total_weight(piece.graph) <= kLeafRows) return finish();
+  const std::vector<Part> part = find_separator(piece.graph);
+  Index count[3] = {0, 0, 0};
+  for (const Part p : part) ++count[p];
+  if (count[kLeft] == 0 || count[kRight] == 0 || count[kSeparator] > n / 4) return finish();
+  Index* at = order + count[kLeft] + count[kRight];
+  for (Index v = 0; v < n; ++v) {
+    if (part[v] == kSeparator) *at++ = piece.vertex[v];
+  }
+  Piece halves[2];
+  {
+    std::vector<Index> number(static_cast<std::size_t>(n));
+    halves[0] = extract(piece, part, kLeft, number);
+    halves[1] = extract(piece, part, kRight, number);
+  }
+  piece = {};
+#pragma omp task default(shared)
+  try {
+    dissect(std::move(halves[0]), order, depth + 1, out_of_memory);
+  } catch (const std::bad_alloc&) {  // an exception must not leave a task
+    out_of_memory.store(true);
+  }
+  try {
+    dissect(std::move(halves[1]), order + count[kLeft], depth + 1, out_of_memory);
+  } catch (const std::bad_alloc&) {  // nor this function before the task above is done
+    out_of_memory.store(true);
+  }
+#pragma omp taskwait
+}
+
+}  // namespace
+
+std::vector<Index> nested_dissection_order(const Graph& graph, int threads) {
+  Piece whole;
+  whole.graph = graph;
+  whole.vertex.resize(static_cast<std::size_t>(graph.size()));
+  std::iota(whole.vertex.begin(), whole.vertex.end(), 0);
+  std::vector<Index> order(static_cast<std::size_t>(graph.size()));
+  std::atomic<bool> out_of_memory(false);
+#pragma omp parallel num_threads(threads) if (threads > 1)
+#pragma omp single
+  try {
+    dissect(std::move(whole), order.data(), 0, out_of_memory);
+  } catch (const std::bad_alloc&) {
+    out_of_memory.store(true);
+  }
+  if (out_of_memory) throw std::bad_alloc();
+  return order;
+}
+
+}  // namespace ssolve::cholesky

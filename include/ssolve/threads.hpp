@@ -19,6 +19,9 @@ void set_threads(int threads);
 // The threads a parallel loop gets now (1 without OpenMP).
 int max_threads();
 
+// The number of the calling thread in its parallel region, from 0.
+int thread_id();
+
 // The OpenMP settings that change how threads run, from the environment, for the benchmark manifest:
 // "OMP_PLACES=...;OMP_PROC_BIND=...;OMP_SCHEDULE=...;OMP_WAIT_POLICY=...", unset ones left out.
 std::string openmp_environment();
