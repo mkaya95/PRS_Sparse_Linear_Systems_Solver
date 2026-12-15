@@ -229,6 +229,25 @@ inline void subtract_scaled(Index n, const Complex* x, Complex f, Complex* y) {
   }
 }
 
+// Σ conj(x(i)) · y(i)
+inline double dot(Index n, const double* x, const double* y) {
+  double sum = 0.0;
+#pragma omp simd reduction(+ : sum)
+  for (Index i = 0; i < n; ++i) sum += x[i] * y[i];
+  return sum;
+}
+inline Complex dot(Index n, const Complex* x, const Complex* y) {
+  const double* a = reinterpret_cast<const double*>(x);
+  const double* b = reinterpret_cast<const double*>(y);
+  double re = 0.0, im = 0.0;
+#pragma omp simd reduction(+ : re, im)
+  for (Index i = 0; i < n; ++i) {
+    re += a[2 * i] * b[2 * i] + a[2 * i + 1] * b[2 * i + 1];
+    im += a[2 * i] * b[2 * i + 1] - a[2 * i + 1] * b[2 * i];
+  }
+  return {re, im};
+}
+
 constexpr Index kSmallest = 8;  // blocks of at most this many columns are handled column by column
 
 inline Index first_half(Index n) {
