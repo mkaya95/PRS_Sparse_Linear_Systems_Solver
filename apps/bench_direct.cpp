@@ -39,11 +39,19 @@ constexpr double kAcceptedResidual = 1e-10;
 template <class Scalar>
 using Solver = std::function<DirectRun(const LowerCsc<Scalar>&, const Scalar*, Scalar*)>;
 
+template <class Scalar, FactorKind kind>
+DirectRun ours(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return our_cholesky(a, b, x, kind);
+}
+
 template <class Scalar>
 Solver<Scalar> find_direct_solver(const std::string& name) {
   const std::map<std::string, Solver<Scalar>> solvers = {
       {"eigen-simplicial", eigen_simplicial<Scalar>},
       {"eigen-pardiso", eigen_pardiso<Scalar>},
+      {"ours-cholesky", ours<Scalar, FactorKind::Auto>},
+      {"ours-cholesky-simple", ours<Scalar, FactorKind::Simple>},
+      {"ours-cholesky-multifrontal", ours<Scalar, FactorKind::Multifrontal>},
   };
   const auto found = solvers.find(name);
   if (found != solvers.end()) return found->second;

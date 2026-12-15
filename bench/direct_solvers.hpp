@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 
+#include "ssolve/cholesky.hpp"
 #include "ssolve/lower_csc.hpp"
 
 namespace ssolve_bench {
@@ -31,5 +32,10 @@ bool pardiso_available();
 std::string mkl_version();  // empty without MKL
 template <class Scalar>
 DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+
+// Our Cholesky (ssolve/cholesky.hpp): parallel if more than one thread is set.
+template <class Scalar>
+DirectRun our_cholesky(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x,
+                       ssolve::FactorKind kind = ssolve::FactorKind::Auto);
 
 }  // namespace ssolve_bench
