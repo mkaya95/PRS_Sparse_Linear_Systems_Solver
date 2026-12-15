@@ -37,6 +37,9 @@ enum class PardisoOrdering { NestedDissection, MinimumDegree };
 template <class Scalar>
 DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x,
                         PardisoOrdering ordering = PardisoOrdering::NestedDissection);
+// The most memory PARDISO says it will hold, from its analysis alone. 0 if it does not say.
+template <class Scalar>
+std::int64_t pardiso_peak_bytes(const ssolve::LowerCsc<Scalar>& a, PardisoOrdering ordering);
 
 // Our Cholesky (ssolve/cholesky.hpp): parallel if more than one thread is set.
 template <class Scalar>

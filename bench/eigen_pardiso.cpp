@@ -5,6 +5,7 @@
 #include <mkl_service.h>
 
 #include <Eigen/PardisoSupport>
+#include <algorithm>
 
 #include "eigen_sparse.hpp"
 #include "ssolve/threads.hpp"
@@ -73,6 +74,19 @@ DirectRun eigen_pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x, P
   return run;
 }
 
+template <class Scalar>
+std::int64_t pardiso_peak_bytes(const LowerCsc<Scalar>& a, PardisoOrdering ordering) {
+  use_threads();
+  const EigenSparse<Scalar> matrix = to_eigen(a);
+  Eigen::PardisoLLT<EigenSparse<Scalar>, Eigen::Lower> solver;
+  if (ordering == PardisoOrdering::MinimumDegree) solver.pardisoParameterArray()[1] = 0;
+  solver.analyzePattern(matrix);
+  if (solver.info() != Eigen::Success) return 0;
+  // In KB: the peak of the analysis, what stays after it, and what the factorization and solve add.
+  const auto& reported = solver.pardisoParameterArray();
+  return 1024 * std::max<std::int64_t>(reported[14], static_cast<std::int64_t>(reported[15]) + reported[16]);
+}
+
 #else
 
 bool pardiso_available() { return false; }
@@ -86,8 +100,15 @@ DirectRun eigen_pardiso(const LowerCsc<Scalar>&, const Scalar*, Scalar*, Pardiso
   return run;
 }
 
+template <class Scalar>
+std::int64_t pardiso_peak_bytes(const LowerCsc<Scalar>&, PardisoOrdering) {
+  return 0;
+}
+
 #endif
 
+template std::int64_t pardiso_peak_bytes(const LowerCsc<double>&, PardisoOrdering);
+template std::int64_t pardiso_peak_bytes(const LowerCsc<Complex>&, PardisoOrdering);
 template DirectRun eigen_pardiso(const LowerCsc<double>&, const double*, double*, PardisoOrdering);
 template DirectRun eigen_pardiso(const LowerCsc<Complex>&, const Complex*, Complex*, PardisoOrdering);
 
