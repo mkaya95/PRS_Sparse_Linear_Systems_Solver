@@ -1,0 +1,79 @@
+# Kako rade naši solveri
+
+Repozitorij ima dva solvera za `A·x = b`, gdje je `A` rijetka, simetrična (ili Hermitska) i pozitivno definitna matrica:
+
+| | Direktni: Cholesky | Iterativni: konjugovani gradijenti (CG) |
+| --- | --- | --- |
+| Ideja | Jednom rastavi `A` na `L·Lᴴ`, pa riješi dva trouglasta sistema | Popravlja približno rješenje dok greška ne padne ispod zadate |
+| Brojevi | realni i kompleksni | realni |
+| Tačnost | do zaokruživanja, oko 1e-16 | koliko se traži, kod nas 1e-8 |
+| Memorija | raste sa popunjavanjem, može biti mnogo veća od `A` | malo više od `A` |
+| Kad je bolji | teške i srednje velike matrice, više desnih strana | ogromne matrice čiji `L` ne stane u memoriju |
+| Kod | `src/cholesky/`, `include/ssolve/cholesky.hpp` | `include/ssolve/cg.hpp`, `src/backends/` |
+
+Za poređenje sa Eigenom koristimo direktni solver. Profesorove `pegase` matrice su kompleksne, a CG na njima ili ne konvergira ili treba sekunde umjesto milisekundi.
+
+## Direktni solver
+
+### 1. Uređivanje
+
+Pri eliminaciji nastaju nove nenule (popunjavanje). Koliko ih ima zavisi samo od redoslijeda redova, pa je dobar redoslijed najvažniji dio solvera.
+
+1. **Sabijanje grafa** (`graph.cpp`). Redovi sa istom strukturom postaju jedan čvor. Mreže sa više nepoznatih po tački su ih pune: `ldoor` sa 952.203 reda ima samo 137.551 čvor.
+2. **Minimalni stepen** (`amd_order.cpp`). U svakom koraku eliminiše čvor sa najmanje susjeda. Brz je i za većinu matrica odličan.
+3. **Nested dissection** (`nested_dissection.cpp`). Nađe mali skup čvorova koji dijeli mrežu na dvije nezavisne polovine, polovine uredi isto tako, a separator ide na kraj. Sporiji je, ali na velikim mrežama daje mnogo manje popunjavanja. Na `G3_circuit` smanjuje broj operacija sa 3,0·10¹¹ na 0,56·10¹¹.
+
+Solver uvijek krene minimalnim stepenom. Ako bi faktorizacija i dalje trajala mnogo duže od uređivanja, proba i nested dissection i zadrži bolji redoslijed. Polovine se uređuju paralelno, a redoslijed ne zavisi od broja niti.
+
+### 2. Simbolička analiza
+
+Bez ijednog računanja vrijednosti odredi se cijela struktura faktora (`symbolic.cpp`):
+
+- **eliminaciono stablo** kaže koja kolona zavisi od koje. Podstabla su nezavisna, i to je osnova paralelizacije;
+- **broj nenula svake kolone** dobije se u vremenu skoro proporcionalnom veličini matrice, a ne faktora;
+- **supernodi** su uzastopne kolone sa istom strukturom. Svaki je jedan gusti blok.
+
+### 3. Numerička faktorizacija
+
+Postoje dvije, a solver bira po broju operacija po nenuli faktora:
+
+- **Jednostavna** (`simple_factor.hpp`), red po red, kad je faktor vrlo rijedak (`pegase_2`, `pegase_6`). Nema troška oko blokova.
+- **Multifrontalna** (`multifrontal.hpp`), kad ima gustih blokova. Za svaki supernod sastavi gustu matricu (front), faktorizuje je i ostatak preda roditelju. Skoro sav posao je množenje gustih blokova (`dense_kernels.hpp`), koje dobro koristi keš i vektorske jedinice.
+
+Paralelno radi na dva načina, sa OpenMP zadacima: nezavisna podstabla idu različitim nitima, a veliki frontovi pri korijenu se dijele na pločice. Redoslijed sabiranja ne zavisi od niti, pa je rezultat **isti do zadnjeg bita** sa bilo kojim brojem niti.
+
+### 4. Rješavanje
+
+Naprijed kroz `L`, pa nazad kroz `Lᴴ`, po istom stablu i istim zadacima. Jednom izračunat faktor može riješiti koliko god desnih strana.
+
+## Iterativni solver (CG)
+
+Ulaz je cijela matrica u CSR formatu. Program je pretvori u jedan od dva formata:
+
+- **CSR**, sa indeksima skraćenim na 16 bita gdje je moguće;
+- **SELL-C-σ**, gdje se redovi slične dužine pakuju zajedno, pa se više redova množi jednom vektorskom instrukcijom.
+
+Svaka iteracija radi jedno množenje matrice i vektora, primjenu prekondicionera i nekoliko vektorskih operacija. Vektorske operacije su spojene tako da se kroz vektore prolazi što manje puta, jer je memorija usko grlo.
+
+| Prekondicioner | Šta radi | Paralelna verzija |
+| --- | --- | --- |
+| Jacobi | dijeli sa dijagonalom | ista |
+| SGS | simetrični Gauss-Seidel | po blokovima (`-bj`) |
+| IC(0) | nepotpuni Cholesky bez popunjavanja | po blokovima |
+| RCM + IC(0) | isto, poslije prenumerisanja koje skuplja nenule uz dijagonalu | po blokovima |
+
+### Zašto je paralelan baš ovako
+
+- **Redovi se dijele na komade jednakog posla**, oko 65.536 nenula plus redova. Niti ih uzimaju dinamički, što je na hibridnom procesoru 9 do 19% brže od statičke podjele.
+- **Zbirovi se sabiraju uvijek istim redom**: svaki komad ima svoj, a spajaju se redom komada. Zato je rezultat isti sa bilo kojim brojem niti. Bez toga samo zaokruživanje može promijeniti broj iteracija za trećinu.
+- **Trouglasti prekondicioneri rade po blokovima** (blok-Jacobi), jedan po niti. Veze između blokova se izostave, pa nema čekanja, uz nešto više iteracija. Druga mogućnost, nivoi zavisnosti, ne odgovara našim matricama: `thermal2` ima 1.239 nivoa, a poslije RCM-a 7.391. Sa barijerom od 5 µs samo bi čekanje trajalo oko 12 ms po iteraciji, uz 17,6 ms koliko traje cijela iteracija.
+- **Granica ubrzanja je memorija.** Na laptopu i5-1335U jedna jezgra već čita oko 25 od mogućih 37,5 GB/s, pa više od 1,48 puta nije moguće.
+
+Mjerenja: [OpenMP na i5-1335U](results/openmp-i5-1335U-linux.md), [profil po metodama](profiling-po-metodama.md). Kako se mjeri CG: [benchmark-flow.md](benchmark-flow.md).
+
+## Provjere
+
+- Jezgra direktnog solvera se poredi sa gustom eliminacijom urađenom po definiciji, na stotinama nasumičnih matrica.
+- Rješenja se provjeravaju residualom koji računa kod odvojen od solvera.
+- Svi testovi se pokreću i sa provjerama memorije (ASan, UBSan): `./run.sh test`.
+- Faktor i rješenje se porede bit po bit za različite brojeve niti.

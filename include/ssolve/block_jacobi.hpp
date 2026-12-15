@@ -11,7 +11,7 @@
 // order, so a solve gives bitwise the same answer for any number of threads. With B = 1 it is exactly the
 // sequential preconditioner. How much it weakens M is roughly the share of the lower triangle it drops
 // (dropped_share): on thermal2 in RCM order, 16 blocks drop 0.5%, in natural order 13.5%
-// (docs/openmp-plan.md, section 3).
+// (docs/kako-radi.md).
 #pragma once
 
 #include <memory>

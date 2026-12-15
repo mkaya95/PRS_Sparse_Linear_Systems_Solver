@@ -91,7 +91,7 @@ inline double masked_row(const Index* SSOLVE_RESTRICT col, const double* SSOLVE_
 #endif
 
 // The same with each column stored as a 16-bit offset from the row, column = row + offset[k] (DA-CSR,
-// docs/papers/04_Saak2023_DA-CSR.pdf), so a row reads 2 bytes per entry for its columns instead of 4. Possible
+// arXiv:2307.06305), so a row reads 2 bytes per entry for its columns instead of 4. Possible
 // when every |column - row| < 2^15, which RCM ordering gives on every matrix we test. The offsets are read
 // in groups of 4 without a mask, W from each row's start, so `offset` must stay readable for 16 entries
 // past the start of the last row.

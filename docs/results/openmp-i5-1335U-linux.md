@@ -1,6 +1,6 @@
 # OpenMP results on the i5-1335U (Linux)
 
-What the parallelization of [the OpenMP plan](../openmp-plan.md) achieved, measured on the same laptop as the sequential profiling: Intel i5-1335U (2 P-cores with Hyper-Threading, 8 E-cores), Ubuntu 24.04, GCC 13.3 with libgomp, on AC power. The process could use logical CPUs 0, 1 and 3 to 11; CPU 2, the second P-core's first hyperthread, was outside its affinity, so "2P" means CPUs 0 and 3. Raw data: `results/i5-1335U-linux/parallel/`. Sections 1 to 6 were measured before the two byte-saving changes of section 7 (streaming stores and 16-bit column offsets), which made the parallel methods a further 2 to 4% faster per iteration.
+What the parallelization of the conjugate gradient solver ([how it works](../kako-radi.md)) achieved, measured on the same laptop as the sequential profiling: Intel i5-1335U (2 P-cores with Hyper-Threading, 8 E-cores), Ubuntu 24.04, GCC 13.3 with libgomp, on AC power. The process could use logical CPUs 0, 1 and 3 to 11; CPU 2, the second P-core's first hyperthread, was outside its affinity, so "2P" means CPUs 0 and 3. Raw data: `results/i5-1335U-linux/parallel/`. Sections 1 to 6 were measured before the two byte-saving changes of section 7 (streaming stores and 16-bit column offsets), which made the parallel methods a further 2 to 4% faster per iteration.
 
 ## Summary
 
@@ -204,7 +204,7 @@ Together the first three might give 10% more, after which the vectors (10 passes
 
 ## 8. Not done, and why
 
-- **Level scheduling** (an exact parallel sweep): thermal2 has 1,239 levels, and 7,391 in RCM order. At 1.4 to 5 µs per barrier, it would spend 3.5 to 12 ms per iteration in barriers. The [plan](../openmp-plan.md), section 3, has the numbers.
+- **Level scheduling** (an exact parallel sweep): thermal2 has 1,239 levels, and 7,391 in RCM order. At 1.4 to 5 µs per barrier, it would spend 3.5 to 12 ms per iteration in barriers. 
 - **ABMC and multicolouring** (plan, phase 4): they change M and scatter rows, and on this machine they hit the same memory roof as block Jacobi. They could only add iterations.
 - **MKL as a second reference**: it needs several GB of a nearly full disk, and its SpMV is capped by the same roof. Eigen's OpenMP is the reference.
 - **A persistent parallel region**: a fork and join costs 3 to 10 µs, against 6 to 18 ms per iteration, so about 0.1%.

@@ -11,7 +11,7 @@ sudo /opt/intel/oneapi/vtune/latest/sepdk/src/insmod-sep -g "$(id -gn)"
 scripts/profile_vtune.sh ~/p08/data/thermal2.mtx results/i5-1335U-linux/vtune
 ```
 
-The text reports are in [results/i5-1335U-linux/vtune](../../results/i5-1335U-linux/vtune), and the screenshots of the VTune window in [vtune-i5-1335U-linux](vtune-i5-1335U-linux).
+The raw text reports and the screenshots of the VTune window are not in the current tree. They are in [the version tagged prije-ciscenja](https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver/tree/prije-ciscenja), under `results/i5-1335U-linux/vtune` and `docs/results/vtune-i5-1335U-linux`.
 
 ## Findings
 
@@ -109,36 +109,6 @@ Per call of the hot functions:
 - **Only SELL presses on the memory bandwidth.** It is the one run VTune reports at high bandwidth utilization, for 40% of its time; every other run is at 0%.
 - **The vector updates wait longest per load.** `jacobi_update` makes few loads, but each waits 223 cycles on average, against 15 in the multiply.
 - **RCM removes two thirds of the multiply's misses.** The likely reason, not measured directly: the matrix arrays are read in order, which the prefetcher follows, so the misses left are the indirect reads of `x`, and RCM brings those close together.
-
-## Screenshots
-
-Red flags are VTune marking a metric as above its threshold. Each solver has a Hotspots, a Microarchitecture Exploration and a Memory Access summary in [vtune-i5-1335U-linux](vtune-i5-1335U-linux).
-
-Jacobi with CSR: a fifth of the slots are lost to bad speculation.
-
-![Jacobi, hotspots](vtune-i5-1335U-linux/jacobi-hotspots-summary.png)
-
-![Jacobi, microarchitecture](vtune-i5-1335U-linux/jacobi-uarch-exploration-summary.png)
-
-Jacobi with SELL: bad speculation is gone and memory is the limit.
-
-![SELL Jacobi, microarchitecture](vtune-i5-1335U-linux/sell-jacobi-uarch-exploration-summary.png)
-
-![SELL Jacobi, memory access](vtune-i5-1335U-linux/sell-jacobi-memory-access-summary.png)
-
-IC(0): the triangular solves dominate, and branch misprediction is the largest loss.
-
-![IC(0), hotspots](vtune-i5-1335U-linux/ic0-hotspots-summary.png)
-
-![IC(0), microarchitecture](vtune-i5-1335U-linux/ic0-uarch-exploration-summary.png)
-
-IC(0) with RCM, the fastest combination:
-
-![IC(0) with RCM, microarchitecture](vtune-i5-1335U-linux/ic0-rcm-uarch-exploration-summary.png)
-
-Eigen's incomplete Cholesky:
-
-![Eigen E4, hotspots](vtune-i5-1335U-linux/eigen-E4-hotspots-summary.png)
 
 ## What this does not show
 
