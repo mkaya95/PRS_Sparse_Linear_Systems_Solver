@@ -1,0 +1,35 @@
+// The direct solvers the four-way comparison runs (apps/bench_direct.cpp), behind one signature.
+//
+// Every solver starts from the same LowerCsc matrix. Copying it into a solver's own format is part of that
+// solver's analysis time. Parallel solvers use max_threads() threads (ssolve/threads.hpp).
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "ssolve/lower_csc.hpp"
+
+namespace ssolve_bench {
+
+struct DirectRun {
+  std::string status = "ok";  // ok, not_positive_definite, not_converged or failed
+  std::string reason;         // why it is not ok
+  double analyze_s = 0.0;     // format conversion, fill-reducing ordering and symbolic factorization
+  double factor_s = 0.0;
+  double solve_s = 0.0;
+  std::int64_t nnz_l = 0;     // entries of the factor, 0 if the solver does not say
+  double flops = 0.0;         // real floating-point operations of the factorization, 0 if not known
+  std::int64_t iterations = 0;  // iterative solvers only
+};
+
+// Eigen::SimplicialLLT with Eigen's AMD ordering. One thread: it has no parallel version.
+template <class Scalar>
+DirectRun eigen_simplicial(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+
+// Eigen::PardisoLLT: Eigen's interface to PARDISO in Intel MKL. Needs a build with SSOLVE_MKL_DIR.
+bool pardiso_available();
+std::string mkl_version();  // empty without MKL
+template <class Scalar>
+DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+
+}  // namespace ssolve_bench

@@ -54,7 +54,9 @@ add_library(ssolve STATIC
   src/backends/omp/omp_sell_backend.cpp
   src/backends/seq/seq_backend.cpp
   src/backends/seq/sell_backend.cpp
+  src/cholesky/amd_order.cpp
   src/cholesky/lower_csc.cpp
+  src/cholesky/symbolic.cpp
   src/formats/csr.cpp
   src/formats/reorder.cpp
   src/formats/sell.cpp
@@ -102,7 +104,9 @@ target_link_libraries(roofline PRIVATE ssolve)
 
 # Benchmark fixtures: the Eigen baselines and the optimization ladder.
 add_library(ssolve_bench STATIC
+  bench/eigen_direct.cpp
   bench/eigen_kernels.cpp
+  bench/eigen_pardiso.cpp
   bench/eigen_solvers.cpp
   bench/ladder.cpp
   bench/registry.cpp
@@ -115,8 +119,25 @@ target_include_directories(ssolve_bench SYSTEM PRIVATE "${SSOLVE_EIGEN_DIR}")
 # some files of one program and not others would compile Eigen's inline templates two ways.
 target_link_libraries(ssolve_bench PUBLIC ssolve)
 
+# Eigen::PardisoLLT, the parallel direct solver we compare with, is an interface to Intel MKL. Only the
+# benchmarks use it. Without it they still build, and eigen-pardiso says how to enable it.
+set(SSOLVE_MKL_DIR "" CACHE PATH "Folder with MKL's include and lib, for the eigen-pardiso baseline (optional)")
+if(SSOLVE_MKL_DIR)
+  # pip's packages carry only the versioned library name.
+  file(GLOB mkl_rt "${SSOLVE_MKL_DIR}/lib/libmkl_rt.so*" "${SSOLVE_MKL_DIR}/lib/intel64/libmkl_rt.so*")
+  if(NOT mkl_rt OR NOT EXISTS "${SSOLVE_MKL_DIR}/include/mkl_pardiso.h")
+    message(FATAL_ERROR "SSOLVE_MKL_DIR=${SSOLVE_MKL_DIR} has no lib/libmkl_rt.so or no include/mkl_pardiso.h")
+  endif()
+  list(GET mkl_rt 0 mkl_rt)
+  set_source_files_properties(bench/eigen_pardiso.cpp PROPERTIES COMPILE_DEFINITIONS SSOLVE_HAVE_MKL)
+  target_include_directories(ssolve_bench SYSTEM PRIVATE "${SSOLVE_MKL_DIR}/include")
+  target_link_libraries(ssolve_bench PRIVATE "${mkl_rt}")
+endif()
+
 add_executable(bench_cg apps/bench_cg.cpp)
 target_link_libraries(bench_cg PRIVATE ssolve_bench)
+add_executable(bench_direct apps/bench_direct.cpp)
+target_link_libraries(bench_direct PRIVATE ssolve_bench)
 add_executable(bench_kernels apps/bench_kernels.cpp)
 target_link_libraries(bench_kernels PRIVATE ssolve_bench)
 add_executable(solve apps/solve.cpp)
@@ -176,6 +197,8 @@ ssolve_test(test_jacobi_scaled)
 ssolve_test(test_omp)
 ssolve_test(test_block_jacobi)
 ssolve_test(test_hpd_input)
+ssolve_test(test_cholesky_symbolic)
+ssolve_test(test_dense_kernels)
 
 add_executable(test_solvers tests/test_solvers.cpp)
 target_include_directories(test_solvers PRIVATE tests)
