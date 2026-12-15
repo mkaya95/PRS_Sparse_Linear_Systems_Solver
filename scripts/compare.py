@@ -45,8 +45,11 @@ ONE_THREAD_ONLY = {"eigen-simplicial"}
 PASSES = 2
 LONG_RUN_S = 60  # a solve longer than this is repeated LONG_REPEATS times instead of --repeat
 LONG_REPEATS = 3
-# Memory a solver needs, as a multiple of what our analysis says our own takes. Measured on the suite.
-MEMORY_FACTOR = {"ours-cholesky": 1.2, "eigen-simplicial": 1.5, "eigen-pardiso": 1.8, "eigen-pardiso-md": 1.8}
+# A direct solver's memory is estimated from an analysis, plus this margin. On the suite our own estimate was
+# at most 10% low. It also stands for SimplicialLLT, which uses the same kind of ordering and took less than
+# ours everywhere. PARDISO's ordering can fill in far less, so it is asked itself.
+MEMORY_MARGIN = 1.2
+PARDISO = ("eigen-pardiso", "eigen-pardiso-md")
 
 
 def read_text(path):
@@ -142,11 +145,11 @@ class Runner:
         return done.stdout, None if done.returncode in (0, 2) else exit_reason(done.returncode, done.stderr)
 
 
-def skip_reason(solver, plan, available):
+def skip_reason(solver, peak_bytes, input_mb, available):
     """Why the solver should not be started on this matrix, or None."""
-    if solver not in MEMORY_FACTOR or available is None:
+    if solver in CG_SOLVERS or available is None:
         return None
-    need = float(plan["peak_bytes"]) * MEMORY_FACTOR[solver] + float(plan["input_mb"]) * 1e6
+    need = float(peak_bytes) * MEMORY_MARGIN + float(input_mb) * 1e6
     if need <= available:
         return None
     return f"treba oko {need / 1e9:.1f} GB memorije, slobodno je {available / 1e9:.1f} GB"
@@ -276,6 +279,11 @@ def main():
                 text, problem = runner.run("--matrix", spec, "--plan", 1)
                 status, plan = "failed", name_values(text)
             size = {"matrix": matrix, **{key: plan.get(key, "") for key in ("n", "nnz", "scalar")}}
+            peaks = {solver: plan.get("peak_bytes", 0) for solver in args.solvers}
+            for solver in set(PARDISO).intersection(args.solvers) if not problem else ():
+                text, failed = runner.run("--matrix", spec, "--plan", 1, "--solver", solver, threads=max(threads))
+                # If even the analysis fails, the run itself will show why.
+                peaks[solver] = 0 if failed else name_values(text).get("peak_bytes", 0)
             stopped = set()
             for number in range(1, PASSES + 1):
                 for solver, count in jobs if number == 1 else reversed(jobs):
@@ -283,7 +291,7 @@ def main():
                         continue
                     label = f"{matrix}, {comparison_table.SOLVER_LABELS[solver]}, niti {count}, prolaz {number}"
                     row = {**size, "solver": solver, "threads": count, "pass": number, "repeat": 0}
-                    reason = problem or skip_reason(solver, plan, available_bytes())
+                    reason = problem or skip_reason(solver, peaks[solver], plan.get("input_mb", 0), available_bytes())
                     if reason:
                         stopped.add((solver, count))
                         failures += problem is not None

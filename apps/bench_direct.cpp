@@ -4,7 +4,8 @@
 // Usage: bench_direct --matrix SPEC --solver NAME [--threads 1] [--repeat 7] [--warmup 1]
 //                     [--scalar auto|complex] [--long-run SECONDS --long-repeat 2]
 //        bench_direct --matrix SPEC --plan 1   prints the size of the problem as "name=value" lines: what our
-//                                              analysis says about the factor, without computing it
+//                                              analysis says about the factor, without computing it.
+//                                              With --solver eigen-pardiso[-md], the memory PARDISO asks for
 //        bench_direct --describe 1             prints the machine and build the same way
 //
 // SPEC is a generated spec such as poisson2d:100, a Matrix Market file, or a headerless "row col re [im]"
@@ -129,7 +130,13 @@ int bench(const LowerCsc<Scalar>& a, const std::string& matrix, const std::strin
 }
 
 template <class Scalar>
-void plan(const LowerCsc<Scalar>& a) {
+void plan(const LowerCsc<Scalar>& a, const std::string& solver_name) {
+  if (solver_name.rfind("eigen-pardiso", 0) == 0) {
+    const PardisoOrdering ordering =
+        solver_name == "eigen-pardiso" ? PardisoOrdering::NestedDissection : PardisoOrdering::MinimumDegree;
+    std::printf("peak_bytes=%lld\n", static_cast<long long>(pardiso_peak_bytes(a, ordering)));
+    return;
+  }
   Cholesky<Scalar> solver;
   solver.analyze(a, {FactorKind::Auto, max_threads() > 1});
   const CholeskyStats& stats = solver.stats();
@@ -166,7 +173,8 @@ int main(int argc, char** argv) {
     const HpdInput input =
         load_hpd_input(spec, scalar == "complex" ? ScalarChoice::Complex : ScalarChoice::Auto);
     if (args.has("plan")) {
-      input.is_complex ? plan(input.complex) : plan(input.real);
+      const std::string planned = args.get("solver", "ours-cholesky");
+      input.is_complex ? plan(input.complex, planned) : plan(input.real, planned);
       return 0;
     }
     const std::string name = hpd_display_name(spec), solver = args.required("solver");

@@ -1248,11 +1248,10 @@ class CompareParts(unittest.TestCase):
         self.assertEqual(compare.machine_name(""), "masina")
 
     def test_a_solver_that_does_not_fit_says_how_much_it_needs(self):
-        plan = {"peak_bytes": "10000000000", "input_mb": "1000"}
-        self.assertIsNone(compare.skip_reason("ours-cholesky", plan, 20e9))
-        self.assertIn("treba oko 13.0 GB", compare.skip_reason("ours-cholesky", plan, 8e9))
-        self.assertIsNone(compare.skip_reason("ours-cg", plan, 8e9))
-        self.assertIsNone(compare.skip_reason("ours-cholesky", plan, None))
+        self.assertIsNone(compare.skip_reason("ours-cholesky", "10000000000", "1000", 20e9))
+        self.assertIn("treba oko 13.0 GB", compare.skip_reason("ours-cholesky", "10000000000", "1000", 8e9))
+        self.assertIsNone(compare.skip_reason("ours-cg", "10000000000", "1000", 8e9))
+        self.assertIsNone(compare.skip_reason("ours-cholesky", "10000000000", "1000", None))
 
 
 class Compare(unittest.TestCase):
