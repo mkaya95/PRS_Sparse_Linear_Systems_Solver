@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Compares our Cholesky with Eigen on every matrix in a folder, sequentially and in parallel.
 
-  Eigen, one thread      SimplicialLLT, and PardisoLLT (Intel MKL) if the build has it
-  Eigen, more threads    PardisoLLT. SimplicialLLT has no parallel version
+  Eigen, one thread      every sparse Cholesky it offers here: its own SimplicialLLT and SimplicialLDLT, and
+                         through its interfaces, if the build has them, CHOLMOD (CholmodSupernodalLLT) and
+                         Intel MKL (PardisoLLT, with the ordering Eigen asks for and with minimum degree)
+  Eigen, more threads    the libraries. Its own two have no parallel version
   ours                   the same solver with 1, 2, 4, ... threads up to the physical cores
   --cg                   also one conjugate gradient of each side
 
@@ -37,19 +39,18 @@ import comparison_table  # noqa: E402
 import run_bench  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DIRECT_SOLVERS = ["eigen-simplicial", "eigen-pardiso", "ours-cholesky"]
+DIRECT_SOLVERS = ["eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-pardiso", "eigen-pardiso-md",
+                  "ours-cholesky"]
 CG_SOLVERS = ["eigen-cg", "ours-cg"]
-# PARDISO with minimum degree instead of the ordering Eigen asks for. Only with --solvers.
-ALL_SOLVERS = DIRECT_SOLVERS + ["eigen-pardiso-md"] + CG_SOLVERS
-ONE_THREAD_ONLY = {"eigen-simplicial"}
+ONE_THREAD_ONLY = {"eigen-simplicial", "eigen-ldlt"}
 PASSES = 2
 LONG_RUN_S = 60  # a solve longer than this is repeated LONG_REPEATS times instead of --repeat
 LONG_REPEATS = 3
 # A direct solver's memory is estimated from an analysis, plus this margin. On the suite our own estimate was
-# at most 10% low. It also stands for SimplicialLLT, which uses the same kind of ordering and took less than
-# ours everywhere. PARDISO's ordering can fill in far less, so it is asked itself.
+# at most 10% low. It also stands for Eigen's own two, which use the same kind of ordering and took less than
+# ours everywhere. The libraries order in their own way, so they are asked themselves.
 MEMORY_MARGIN = 1.2
-PARDISO = ("eigen-pardiso", "eigen-pardiso-md")
+LIBRARIES = {"eigen-pardiso": "mkl_version", "eigen-pardiso-md": "mkl_version", "eigen-cholmod": "cholmod_version"}
 
 
 def read_text(path):
@@ -163,7 +164,7 @@ def parse_arguments():
     parser.add_argument("--quick", action="store_true", help="only the professor's matrices (suite.json)")
     parser.add_argument("--matrices", default=None,
                         help="comma-separated: names from the folder, file paths, or specs such as poisson3d:40")
-    parser.add_argument("--solvers", default=None, help=f"comma-separated, from {', '.join(ALL_SOLVERS)}")
+    parser.add_argument("--solvers", default=None, help=f"comma-separated, from {', '.join(DIRECT_SOLVERS + CG_SOLVERS)}")
     parser.add_argument("--cg", action="store_true", help="also run the conjugate gradient of both sides")
     parser.add_argument("--threads", default=None, help="comma-separated; default 1, 2, 4, ... physical cores")
     parser.add_argument("--repeat", type=int, default=8, help="repeats of every combination, over both passes")
@@ -175,9 +176,9 @@ def parse_arguments():
     if args.repeat < PASSES:
         parser.error(f"--repeat must be at least {PASSES}")
     args.solvers = args.solvers.split(",") if args.solvers else DIRECT_SOLVERS + (CG_SOLVERS if args.cg else [])
-    unknown = [s for s in args.solvers if s not in ALL_SOLVERS]
+    unknown = [s for s in args.solvers if s not in DIRECT_SOLVERS + CG_SOLVERS]
     if unknown:
-        parser.error(f"unknown solver {unknown[0]}: use {', '.join(ALL_SOLVERS)}")
+        parser.error(f"unknown solver {unknown[0]}: use {', '.join(DIRECT_SOLVERS + CG_SOLVERS)}")
     if args.threads is not None:
         try:
             args.threads = sorted({int(t) for t in args.threads.split(",")})
@@ -240,11 +241,13 @@ def main():
         "physical_cores": cores,
         "logical_cpus": len(allowed),
         "ram_gb": round(int(about["mem_bytes"]) / 2**30, 1),
-        **{key: about[key] for key in ("compiler", "flags", "git_commit", "eigen_version", "mkl_version")},
+        **{key: about[key] for key in ("compiler", "flags", "git_commit", "eigen_version", "mkl_version",
+                                     "cholmod_version")},
     }
-    if not about["mkl_version"] and any(s.startswith("eigen-pardiso") for s in args.solvers):
-        print("Ovaj build nema Intel MKL, pa se PardisoLLT preskače (vidi SSOLVE_MKL_DIR u CMakeLists.txt).")
-        args.solvers = [s for s in args.solvers if not s.startswith("eigen-pardiso")]
+    for solver in [s for s in args.solvers if s in LIBRARIES and not about[LIBRARIES[s]]]:
+        print(f"Preskačem {comparison_table.SOLVER_LABELS[solver]}: ovaj build nema tu biblioteku "
+              "(./run.sh setup je preuzima).")
+        args.solvers.remove(solver)
     out = pathlib.Path(args.out or ROOT / "results" / machine["machine"] / "poredjenje.csv")
     out.parent.mkdir(parents=True, exist_ok=True)
     is_new = not out.exists() or out.stat().st_size == 0
@@ -280,7 +283,7 @@ def main():
                 status, plan = "failed", name_values(text)
             size = {"matrix": matrix, **{key: plan.get(key, "") for key in ("n", "nnz", "scalar")}}
             peaks = {solver: plan.get("peak_bytes", 0) for solver in args.solvers}
-            for solver in set(PARDISO).intersection(args.solvers) if not problem else ():
+            for solver in set(LIBRARIES).intersection(args.solvers) if not problem else ():
                 text, failed = runner.run("--matrix", spec, "--plan", 1, "--solver", solver, threads=max(threads))
                 # If even the analysis fails, the run itself will show why.
                 peaks[solver] = 0 if failed else name_values(text).get("peak_bytes", 0)

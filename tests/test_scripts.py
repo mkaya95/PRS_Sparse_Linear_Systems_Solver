@@ -1213,13 +1213,20 @@ class ComparisonTable(unittest.TestCase):
         self.assertFalse(comparison_table.summarize(steady)[0]["unstable"])
         self.assertTrue(comparison_table.summarize(drifting)[0]["unstable"])
 
-    def test_the_ratio_compares_equal_thread_counts(self):
-        rows = self.rows([2.0]) + [{**self.rows([6.0])[0], "solver": "eigen-simplicial"}]
-        rows += [{**self.rows([1.0])[0], "threads": "4"}]
-        entries = comparison_table.summarize(rows)
-        self.assertEqual(comparison_table.ratio(entries, entries[0], "eigen-simplicial"), 3.0)
-        self.assertIsNone(comparison_table.ratio(entries, entries[2], "eigen-simplicial"))
-        self.assertIn("3.00x SimplicialLLT", comparison_table.format_table(entries))
+    def test_the_ratio_is_to_the_fastest_eigen_with_at_most_as_many_threads(self):
+        def row(solver, threads, seconds, status="ok"):
+            return {**self.rows([seconds])[0], "solver": solver, "threads": str(threads), "status": status}
+
+        entries = comparison_table.summarize([
+            row("ours-cholesky", 1, 2.0), row("ours-cholesky", 4, 1.0), row("eigen-simplicial", 1, 6.0),
+            row("eigen-cholmod", 1, 3.0), row("eigen-cholmod", 4, 3.5), row("eigen-pardiso", 4, 2.5),
+            row("eigen-pardiso", 1, 0.1, "failed")])
+        one, four = (comparison_table.best_eigen(entries, "m", threads) for threads in (1, 4))
+        self.assertEqual((one["solver"], one["threads"]), ("eigen-cholmod", 1))
+        self.assertEqual((four["solver"], four["threads"]), ("eigen-pardiso", 4))
+        self.assertEqual(comparison_table.ratio(entries[0], one), 1.5)
+        self.assertIsNone(comparison_table.best_eigen(entries, "druga", 4))
+        self.assertIn("2.50x Eigen Pardiso (MKL), niti 4", comparison_table.format_table(entries))
 
 
 class CompareParts(unittest.TestCase):

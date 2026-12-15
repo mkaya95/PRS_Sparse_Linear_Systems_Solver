@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Sve komande projekta na jednom mjestu. Radi na Linuxu i WSL2.
 #
-#   ./run.sh setup            alati, Eigen, Intel MKL i profesorove matrice (27 MB)
+#   ./run.sh setup            alati, Eigen, Intel MKL, CHOLMOD i profesorove matrice (27 MB)
 #   ./run.sh setup --sve      isto, i deset velikih matrica iz SuiteSparsea (nekoliko GB)
-#   ./run.sh setup --bez-mkl  bez Intel MKL-a (1,1 GB). Tada nema Eigenovog paralelnog solvera u poređenju
+#   ./run.sh setup --bez-mkl  bez Intel MKL-a (1,1 GB) i CHOLMOD-a. Tada se poredi samo sa Eigenovim vlastitim
+#                             solverima, koji rade na jednoj niti
 #   ./run.sh test             build sa provjerama memorije i svi testovi
 #   ./run.sh bench --quick    poređenje sa Eigenom na profesorovim matricama, oko 1 min
 #   ./run.sh bench            poređenje na svim matricama iz foldera data/
@@ -15,13 +16,14 @@
 # Ostale opcije poređenja: ./run.sh bench --help
 #
 # P08_BUILD i P08_DATA mijenjaju foldere za build i matrice, npr. na WSL2 gdje je /mnt/c spor.
-# P08_EIGEN i P08_MKL su folderi u kojima već imate Eigen i MKL, ako ih ne želite preuzimati ponovo.
+# P08_EIGEN, P08_MKL i P08_CHOLMOD su folderi u kojima to već imate, ako ne želite preuzimati ponovo.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 build="${P08_BUILD:-build}"
 data="${P08_DATA:-data}"
 mkl="${P08_MKL:-$build/mkl}"
+cholmod="${P08_CHOLMOD:-$build/cholmod}"
 tools="$build/tools"
 export PATH="$PWD/$tools/bin:$PATH"
 
@@ -36,6 +38,37 @@ need_tools() {
     command -v "$tool" > /dev/null || missing+=" $tool"
   done
   [ -z "$missing" ] || stop "Nedostaje:$missing. Prvo pokrenite ./run.sh setup"
+}
+
+# CHOLMOD iz Ubuntu/Debian paketa, raspakovan u folder projekta, pa sudo nije potreban. Kao BLAS dobija MKL,
+# isti koji koristi i PARDISO.
+get_cholmod() {
+  local from="$cholmod/paketi" library
+  if ! command -v apt-get > /dev/null || ! command -v dpkg > /dev/null; then
+    echo "Nema apt-a, pa se CHOLMOD preskače. Poređenje radi i bez njega."
+    return
+  fi
+  rm -rf "$cholmod"
+  mkdir -p "$from" "$cholmod/include" "$cholmod/lib"
+  local names
+  names=$(apt-cache depends libsuitesparse-dev 2> /dev/null |
+    grep -oE 'lib(cholmod|amd|colamd|camd|ccolamd|suitesparseconfig)[0-9]+$' | sort -u)
+  if [ -z "$names" ] || ! (cd "$from" && apt-get download libsuitesparse-dev $names) > "$build/cholmod.log" 2>&1; then
+    rm -rf "$cholmod"
+    echo "CHOLMOD nije preuzet (možda treba sudo apt update). Poređenje radi i bez njega."
+    return
+  fi
+  for package in "$from"/*.deb; do dpkg -x "$package" "$from/sve"; done
+  cp "$from"/sve/usr/include/suitesparse/{cholmod,SuiteSparse_config}.h "$cholmod/include/"
+  for library in cholmod amd colamd camd ccolamd suitesparseconfig; do
+    cp -P "$from"/sve/usr/lib/*/lib"$library".so* "$cholmod/lib/"
+  done
+  local blas
+  blas=$(ls "$mkl"/lib/libmkl_rt.so* | head -n 1)
+  for library in blas lapack; do
+    ln -s "$(readlink -f "$blas")" "$cholmod/lib/lib$library.so.3"
+  done
+  rm -rf "$from"
 }
 
 setup() {
@@ -62,6 +95,10 @@ setup() {
     echo "== Intel MKL u $mkl (1,1 GB)"
     python3 -m venv "$mkl" || stop "Nedostaje python3-venv. Instalirajte: sudo apt install python3-venv"
     "$mkl/bin/pip" install --quiet mkl-devel mkl-include
+  fi
+  if [ "$with_mkl" = 1 ] && [ ! -e "$cholmod/include/cholmod.h" ]; then
+    echo "== CHOLMOD u $cholmod (3 MB)"
+    get_cholmod
   fi
   echo "== Matrice u $data"
   python3 scripts/download_matrices.py --data-dir "$data" "${matrices[@]}"
@@ -95,6 +132,9 @@ bench() {
   local options=()
   if [ -e "$mkl/include/mkl_pardiso.h" ]; then
     options=("-DSSOLVE_MKL_DIR=$(cd "$mkl" && pwd)")
+  fi
+  if [ -e "$cholmod/include/cholmod.h" ]; then
+    options+=("-DSSOLVE_CHOLMOD_DIR=$(cd "$cholmod" && pwd)")
   fi
   echo "== Build (prvi put par minuta)"
   build_preset release "${options[@]}"
