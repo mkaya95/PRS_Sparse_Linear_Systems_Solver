@@ -18,6 +18,8 @@ import urllib.error
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import compare  # noqa: E402
+import comparison_table  # noqa: E402
 import download_matrices  # noqa: E402
 import run_bench as run_bench_script  # noqa: E402
 import summarize  # noqa: E402
@@ -1172,6 +1174,146 @@ class SpeedGate(unittest.TestCase):
 
     def test_complete_solves_are_not_accepted_as_speed_evidence(self):
         self.assertEqual(self.gate(mode="solve").returncode, 2)
+
+
+class ComparisonTable(unittest.TestCase):
+    def rows(self, times, run_id="1", number=1, **values):
+        row = dict.fromkeys(comparison_table.COLUMNS, "0")
+        row.update(matrix="m", solver="ours-cholesky", threads="1", status="ok", reason="", run_id=run_id, **values)
+        return [{**row, "pass": str(number), "analyze_s": "0", "factor_s": str(t), "total_s": str(t)} for t in times]
+
+    def test_the_phases_belong_to_the_median_run(self):
+        rows = self.rows([3.0, 1.0, 2.0])
+        rows[2].update(analyze_s="0.5", factor_s="1.5")
+        entry, = comparison_table.summarize(rows)
+        self.assertEqual((entry["analyze_s"], entry["factor_s"], entry["total_s"]), (0.5, 1.5, 2.0))
+        self.assertEqual((entry["min_s"], entry["max_s"], entry["repeats"]), (1.0, 3.0, 3))
+
+    def test_only_the_latest_run_counts(self):
+        entry, = comparison_table.summarize(self.rows([1.0], "20261215T100000") + self.rows([5.0], "20261215T110000"))
+        self.assertEqual(entry["total_s"], 5.0)
+
+    def test_passes_that_disagree_are_marked(self):
+        steady = self.rows([1.0, 1.0], number=1) + self.rows([1.05, 1.05], number=2)
+        drifting = self.rows([1.0, 1.0], number=1) + self.rows([1.2, 1.2], number=2)
+        self.assertFalse(comparison_table.summarize(steady)[0]["unstable"])
+        self.assertTrue(comparison_table.summarize(drifting)[0]["unstable"])
+
+    def test_the_ratio_compares_equal_thread_counts(self):
+        rows = self.rows([2.0]) + [{**self.rows([6.0])[0], "solver": "eigen-simplicial"}]
+        rows += [{**self.rows([1.0])[0], "threads": "4"}]
+        entries = comparison_table.summarize(rows)
+        self.assertEqual(comparison_table.ratio(entries, entries[0], "eigen-simplicial"), 3.0)
+        self.assertIsNone(comparison_table.ratio(entries, entries[2], "eigen-simplicial"))
+        self.assertIn("3.00x SimplicialLLT", comparison_table.format_table(entries))
+
+
+class CompareParts(unittest.TestCase):
+    def test_threads_take_one_cpu_of_every_core_first_and_fast_cores_before_slow(self):
+        with tempfile.TemporaryDirectory() as base:
+            # CPUs 0-1 share a slow core, 2-3 and 4-5 a fast one each.
+            for cpu in range(6):
+                core = pathlib.Path(base, f"cpu{cpu}")
+                (core / "topology").mkdir(parents=True)
+                (core / "cpufreq").mkdir()
+                first = cpu // 2 * 2
+                (core / "topology" / "thread_siblings_list").write_text(f"{first}-{first + 1}\n")
+                (core / "cpufreq" / "cpuinfo_max_freq").write_text("1000" if cpu < 2 else "4000")
+            self.assertEqual(compare.cpu_order(range(6), base), ([2, 4, 0, 3, 5, 1], 3))
+            self.assertEqual(compare.cpu_order({1, 2, 3}, base), ([2, 1, 3], 2))
+        self.assertEqual(compare.cpu_order({0, 1}, "/nowhere"), ([0, 1], 2))
+
+    def test_default_threads_end_at_the_physical_cores(self):
+        self.assertEqual([compare.default_threads(n) for n in (1, 2, 3, 6, 8)],
+                         [[1], [1, 2], [1, 2, 3], [1, 2, 4, 6], [1, 2, 4, 8]])
+
+    def test_machine_names_are_short(self):
+        self.assertEqual(compare.machine_name("13th Gen Intel(R) Core(TM) i5-1335U"), "i5-1335U")
+        self.assertEqual(compare.machine_name("AMD EPYC 9V74 80-Core Processor"), "EPYC-9V74")
+        self.assertEqual(compare.machine_name("Intel(R) Xeon(R) CPU @ 2.20GHz"), "Xeon")
+        self.assertEqual(compare.machine_name(""), "masina")
+
+    def test_a_solver_that_does_not_fit_says_how_much_it_needs(self):
+        plan = {"peak_bytes": "10000000000", "input_mb": "1000"}
+        self.assertIsNone(compare.skip_reason("ours-cholesky", plan, 20e9))
+        self.assertIn("treba oko 13.0 GB", compare.skip_reason("ours-cholesky", plan, 8e9))
+        self.assertIsNone(compare.skip_reason("ours-cg", plan, 8e9))
+        self.assertIsNone(compare.skip_reason("ours-cholesky", plan, None))
+
+
+class Compare(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        self.out = self.folder / "out" / "poredjenje.csv"
+
+    def compare(self, *options, build=None):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "compare.py"), "--build", str(build or BUILD_DIR), "--out",
+             str(self.out), "--data-dir", str(self.folder), "--allow-battery", "--repeat", "3", *options],
+            capture_output=True, text=True, encoding="utf-8")
+
+    def test_every_combination_becomes_rows(self):
+        done = self.compare("--matrices", "poisson2d:20", "--threads", "1,2", "--cg")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        rows = comparison_table.load(self.out)
+        self.assertEqual(set(rows[0]), set(comparison_table.COLUMNS))
+        combinations = {(row["solver"], row["threads"]) for row in rows}
+        self.assertLessEqual({("eigen-simplicial", "1"), ("ours-cholesky", "1"), ("ours-cholesky", "2"),
+                              ("eigen-cg", "2"), ("ours-cg", "2")}, combinations)
+        self.assertNotIn(("eigen-simplicial", "2"), combinations)
+        self.assertEqual({row["status"] for row in rows}, {"ok"})
+        ours = [row for row in rows if (row["solver"], row["threads"]) == ("ours-cholesky", "2")]
+        self.assertEqual([row["pass"] for row in ours], ["1", "1", "2"])
+        self.assertLess(float(ours[0]["rel_residual"]), 1e-12)
+        self.assertIn("naš Cholesky", done.stdout)
+        # A second run is appended, and the table can be printed again from the file.
+        self.assertEqual(self.compare("--matrices", "poisson2d:20", "--threads", "1").returncode, 0)
+        self.assertGreater(len(comparison_table.load(self.out)), len(rows))
+        table = subprocess.run([sys.executable, str(ROOT / "scripts" / "comparison_table.py"), str(self.out)],
+                               capture_output=True, text=True, encoding="utf-8")
+        self.assertIn("400 redova", table.stdout)
+
+    def test_files_in_the_folder_are_found_and_an_indefinite_one_is_reported(self):
+        (self.folder / "mala_complex.txt").write_text("1 1 2 0\n1 2 0 1\n2 1 0 -1\n2 2 2 0\n")
+        (self.folder / "losa.txt").write_text("1 1 1\n1 2 2\n2 1 2\n2 2 1\n")
+        done = self.compare("--threads", "1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        status = {}
+        for row in comparison_table.load(self.out):
+            status.setdefault(row["matrix"], set()).add(row["status"])
+        self.assertEqual(status, {"mala": {"ok"}, "losa": {"not_positive_definite"}})
+        self.assertIn("nije pozitivno definitna", done.stdout)
+
+    def test_a_missing_matrix_stays_in_the_table(self):
+        done = self.compare("--quick", "--threads", "1", "--solvers", "ours-cholesky")
+        self.assertEqual(done.returncode, 1)
+        rows = comparison_table.load(self.out)
+        self.assertEqual([(row["matrix"], row["status"]) for row in rows],
+                         [("pegase_2", "skipped"), ("pegase_6", "skipped"), ("pegase_8", "skipped")])
+
+    def test_a_crash_does_not_stop_the_others(self):
+        build = self.folder / "build"
+        build.mkdir()
+        real = os.path.join(os.path.abspath(BUILD_DIR), "bench_direct")
+        (build / "bench_direct").write_text(
+            f'#!/bin/sh\ncase "$*" in *eigen-simplicial*) kill -SEGV $$;; esac\nexec "{real}" "$@"\n')
+        (build / "bench_direct").chmod(0o755)
+        done = self.compare("--matrices", "poisson2d:20", "--threads", "1", "--solvers",
+                            "eigen-simplicial,ours-cholesky", build=build)
+        self.assertEqual(done.returncode, 1)
+        entries = {e["solver"]: e for e in comparison_table.summarize(comparison_table.load(self.out))}
+        self.assertEqual(entries["eigen-simplicial"]["status"], "failed")
+        self.assertIn("SIGSEGV", entries["eigen-simplicial"]["reason"])
+        self.assertEqual(entries["ours-cholesky"]["status"], "ok")
+
+    def test_another_csv_is_not_appended_to(self):
+        self.out.parent.mkdir()
+        self.out.write_text("a,b\n1,2\n")
+        done = self.compare("--matrices", "poisson2d:5", "--threads", "1")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(self.out.read_text(), "a,b\n1,2\n")
 
 
 if __name__ == "__main__":

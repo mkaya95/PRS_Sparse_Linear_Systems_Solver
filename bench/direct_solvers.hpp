@@ -31,8 +31,12 @@ DirectRun eigen_simplicial(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, S
 // Eigen::PardisoLLT: Eigen's interface to PARDISO in Intel MKL. Needs a build with SSOLVE_MKL_DIR.
 bool pardiso_available();
 std::string mkl_version();  // empty without MKL
+// Nested dissection (METIS) is what Eigen asks for. Minimum degree has a cheaper analysis, which makes PARDISO
+// up to twice as fast on small matrices, so the comparison must not rest on Eigen's default alone.
+enum class PardisoOrdering { NestedDissection, MinimumDegree };
 template <class Scalar>
-DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x,
+                        PardisoOrdering ordering = PardisoOrdering::NestedDissection);
 
 // Our Cholesky (ssolve/cholesky.hpp): parallel if more than one thread is set.
 template <class Scalar>

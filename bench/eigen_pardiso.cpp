@@ -41,7 +41,7 @@ std::string mkl_version() {
 }
 
 template <class Scalar>
-DirectRun eigen_pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+DirectRun eigen_pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x, PardisoOrdering ordering) {
   using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
   use_threads();
   Eigen::setNbThreads(max_threads());
@@ -49,6 +49,7 @@ DirectRun eigen_pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   const double start = wall_seconds();
   const EigenSparse<Scalar> matrix = to_eigen(a);
   Eigen::PardisoLLT<EigenSparse<Scalar>, Eigen::Lower> solver;
+  if (ordering == PardisoOrdering::MinimumDegree) solver.pardisoParameterArray()[1] = 0;
   solver.analyzePattern(matrix);
   const double analyzed = wall_seconds();
   run.analyze_s = analyzed - start;
@@ -78,7 +79,7 @@ bool pardiso_available() { return false; }
 std::string mkl_version() { return ""; }
 
 template <class Scalar>
-DirectRun eigen_pardiso(const LowerCsc<Scalar>&, const Scalar*, Scalar*) {
+DirectRun eigen_pardiso(const LowerCsc<Scalar>&, const Scalar*, Scalar*, PardisoOrdering) {
   DirectRun run;
   run.status = "skipped";
   run.reason = "this build has no Intel MKL; configure with -DSSOLVE_MKL_DIR=<folder with include and lib>";
@@ -87,7 +88,7 @@ DirectRun eigen_pardiso(const LowerCsc<Scalar>&, const Scalar*, Scalar*) {
 
 #endif
 
-template DirectRun eigen_pardiso(const LowerCsc<double>&, const double*, double*);
-template DirectRun eigen_pardiso(const LowerCsc<Complex>&, const Complex*, Complex*);
+template DirectRun eigen_pardiso(const LowerCsc<double>&, const double*, double*, PardisoOrdering);
+template DirectRun eigen_pardiso(const LowerCsc<Complex>&, const Complex*, Complex*, PardisoOrdering);
 
 }  // namespace ssolve_bench
