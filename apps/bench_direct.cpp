@@ -2,12 +2,17 @@
 // combination, each in its own process, so that one crash or one solver's memory cannot affect another.
 //
 // Usage: bench_direct --matrix SPEC --solver NAME [--threads 1] [--repeat 7] [--warmup 1]
-//                     [--scalar auto|complex]
-//        bench_direct --describe 1     prints the machine and build as "name=value" lines
+//                     [--scalar auto|complex] [--long-run SECONDS --long-repeat 2]
+//        bench_direct --matrix SPEC --plan 1   prints the size of the problem as "name=value" lines: what our
+//                                              analysis says about the factor, without computing it
+//        bench_direct --describe 1             prints the machine and build the same way
 //
 // SPEC is a generated spec such as poisson2d:100, a Matrix Market file, or a headerless "row col re [im]"
 // file (ssolve/hpd_input.hpp). The right-hand side is b = A·x for a fixed random x, so both the residual
 // and the error of the answer are known.
+//
+// With --long-run, a solve that takes longer than that many seconds is run --long-repeat times in all, with
+// no warm-up: a run of a minute does not depend on one.
 //
 // Exit status: 0 if every repeat is ok, 2 if the solver failed, 1 for an input error.
 #include <sys/resource.h>
@@ -52,6 +57,8 @@ Solver<Scalar> find_direct_solver(const std::string& name) {
       {"ours-cholesky", ours<Scalar, FactorKind::Auto>},
       {"ours-cholesky-simple", ours<Scalar, FactorKind::Simple>},
       {"ours-cholesky-multifrontal", ours<Scalar, FactorKind::Multifrontal>},
+      {"eigen-cg", eigen_cg<Scalar>},
+      {"ours-cg", our_cg<Scalar>},
   };
   const auto found = solvers.find(name);
   if (found != solvers.end()) return found->second;
@@ -73,7 +80,7 @@ double peak_megabytes() {
 
 template <class Scalar>
 int bench(const LowerCsc<Scalar>& a, const std::string& matrix, const std::string& solver_name, int threads,
-          int repeats, int warmups) {
+          int repeats, int warmups, double long_run, int long_repeats) {
   const Solver<Scalar> solver = find_direct_solver<Scalar>(solver_name);
   const std::vector<Scalar> expected = known_solution<Scalar>(a.n);
   std::vector<Scalar> b(expected.size()), x(expected.size());
@@ -95,12 +102,17 @@ int bench(const LowerCsc<Scalar>& a, const std::string& matrix, const std::strin
       }
     }
     if (run.status != "ok") exit_status = 2;
+    const double total = run.analyze_s + run.factor_s + run.solve_s;
+    if (long_run > 0.0 && total > long_run) {
+      repeat = std::max(repeat, 0);
+      repeats = std::min(repeats, long_repeats);
+    }
     if (repeat >= 0 || run.status != "ok") {
       std::printf("%s,%d,%lld,%s,%s,%d,%d,%s,%s,%.9f,%.9f,%.9f,%.9f,%lld,%.6g,%lld,%.1f,%.3e,%.3e\n",
                   csv_escape(matrix).c_str(), a.n, static_cast<long long>(a.nnz_full()),
                   sizeof(Scalar) == sizeof(Complex) ? "complex" : "real", solver_name.c_str(), threads, repeat,
                   run.status.c_str(), csv_escape(run.reason).c_str(), run.analyze_s, run.factor_s, run.solve_s,
-                  run.analyze_s + run.factor_s + run.solve_s, static_cast<long long>(run.nnz_l), run.flops,
+                  total, static_cast<long long>(run.nnz_l), run.flops,
                   static_cast<long long>(run.iterations), peak_megabytes(), residual, error);
       std::fflush(stdout);
     }
@@ -108,6 +120,17 @@ int bench(const LowerCsc<Scalar>& a, const std::string& matrix, const std::strin
     if (run.status != "ok") break;
   }
   return exit_status;
+}
+
+template <class Scalar>
+void plan(const LowerCsc<Scalar>& a) {
+  Cholesky<Scalar> solver;
+  solver.analyze(a, {FactorKind::Auto, max_threads() > 1});
+  const CholeskyStats& stats = solver.stats();
+  std::printf("n=%d\nnnz=%lld\nscalar=%s\nkind=%s\nnnz_l=%lld\nflops=%.6g\npeak_bytes=%lld\ninput_mb=%.1f\n", a.n,
+              static_cast<long long>(a.nnz_full()), sizeof(Scalar) == sizeof(Complex) ? "complex" : "real",
+              to_string(stats.kind), static_cast<long long>(stats.nnz_l), stats.flops,
+              static_cast<long long>(stats.peak_bytes), peak_megabytes());
 }
 
 void describe() {
@@ -122,22 +145,30 @@ void describe() {
 int main(int argc, char** argv) {
   try {
     const ssolve_cli::Args args(argc, argv,
-                                {"matrix", "solver", "threads", "repeat", "warmup", "scalar", "describe"});
+                                {"matrix", "solver", "threads", "repeat", "warmup", "scalar", "describe", "plan",
+                                 "long-run", "long-repeat"});
     const int threads = args.get_count("threads", 1, 1);
     set_threads(threads);
     if (args.has("describe")) {
       describe();
       return 0;
     }
-    const std::string spec = args.required("matrix"), solver = args.required("solver");
+    const std::string spec = args.required("matrix");
     const std::string scalar = args.get("scalar", "auto");
     if (scalar != "auto" && scalar != "complex") throw std::runtime_error("--scalar must be auto or complex");
     const int repeats = args.get_count("repeat", 7, 1), warmups = args.get_count("warmup", 1);
     const HpdInput input =
         load_hpd_input(spec, scalar == "complex" ? ScalarChoice::Complex : ScalarChoice::Auto);
-    const std::string name = hpd_display_name(spec);
-    return input.is_complex ? bench(input.complex, name, solver, threads, repeats, warmups)
-                            : bench(input.real, name, solver, threads, repeats, warmups);
+    if (args.has("plan")) {
+      input.is_complex ? plan(input.complex) : plan(input.real);
+      return 0;
+    }
+    const std::string name = hpd_display_name(spec), solver = args.required("solver");
+    const double long_run = args.get_count("long-run", 0);
+    const int long_repeats = args.get_count("long-repeat", 2, 1);
+    return input.is_complex
+               ? bench(input.complex, name, solver, threads, repeats, warmups, long_run, long_repeats)
+               : bench(input.real, name, solver, threads, repeats, warmups, long_run, long_repeats);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "bench_direct: %s\n", e.what());
     return 1;

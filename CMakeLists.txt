@@ -105,6 +105,7 @@ target_link_libraries(roofline PRIVATE ssolve)
 
 # Benchmark fixtures: the Eigen baselines and the optimization ladder.
 add_library(ssolve_bench STATIC
+  bench/direct_cg.cpp
   bench/eigen_direct.cpp
   bench/eigen_kernels.cpp
   bench/eigen_pardiso.cpp
@@ -208,6 +209,10 @@ add_executable(test_solvers tests/test_solvers.cpp)
 target_include_directories(test_solvers PRIVATE tests)
 target_link_libraries(test_solvers PRIVATE ssolve_bench)
 add_test(NAME test_solvers COMMAND test_solvers)
+add_executable(test_direct_solvers tests/test_direct_solvers.cpp)
+target_include_directories(test_direct_solvers PRIVATE tests)
+target_link_libraries(test_direct_solvers PRIVATE ssolve_bench)
+add_test(NAME test_direct_solvers COMMAND test_direct_solvers)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

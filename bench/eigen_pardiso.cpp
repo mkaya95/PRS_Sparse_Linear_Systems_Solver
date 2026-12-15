@@ -80,7 +80,7 @@ std::string mkl_version() { return ""; }
 template <class Scalar>
 DirectRun eigen_pardiso(const LowerCsc<Scalar>&, const Scalar*, Scalar*) {
   DirectRun run;
-  run.status = "failed";
+  run.status = "skipped";
   run.reason = "this build has no Intel MKL; configure with -DSSOLVE_MKL_DIR=<folder with include and lib>";
   return run;
 }

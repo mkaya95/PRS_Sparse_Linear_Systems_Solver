@@ -1,4 +1,5 @@
-// The direct solvers the four-way comparison runs (apps/bench_direct.cpp), behind one signature.
+// The solvers the comparison with Eigen runs (apps/bench_direct.cpp), behind one signature: the direct ones,
+// and one conjugate gradient of each side for reference.
 //
 // Every solver starts from the same LowerCsc matrix. Copying it into a solver's own format is part of that
 // solver's analysis time. Parallel solvers use max_threads() threads (ssolve/threads.hpp).
@@ -13,7 +14,7 @@
 namespace ssolve_bench {
 
 struct DirectRun {
-  std::string status = "ok";  // ok, not_positive_definite, not_converged or failed
+  std::string status = "ok";  // ok, not_positive_definite, not_converged, skipped or failed
   std::string reason;         // why it is not ok
   double analyze_s = 0.0;     // format conversion, fill-reducing ordering and symbolic factorization
   double factor_s = 0.0;
@@ -37,5 +38,13 @@ DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scal
 template <class Scalar>
 DirectRun our_cholesky(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x,
                        ssolve::FactorKind kind = ssolve::FactorKind::Auto);
+
+// Conjugate gradient to a relative residual of 1e-10, in at most 2n iterations. Eigen's is its default one,
+// with the Jacobi preconditioner. Ours is the variant that solved the most of these matrices, the fastest:
+// block-Jacobi IC(0) after reverse Cuthill-McKee, with one block per thread.
+template <class Scalar>
+DirectRun eigen_cg(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+template <class Scalar>
+DirectRun our_cg(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
 
 }  // namespace ssolve_bench
