@@ -2,13 +2,11 @@
 #include "direct_solvers.hpp"
 
 #ifdef SSOLVE_HAVE_MKL
-#include <mkl_service.h>
-
 #include <Eigen/PardisoSupport>
 #include <algorithm>
 
 #include "eigen_sparse.hpp"
-#include "ssolve/threads.hpp"
+#include "mkl_threads.hpp"
 #include "ssolve/timer.hpp"
 #endif
 
@@ -18,23 +16,10 @@ namespace ssolve_bench {
 
 #ifdef SSOLVE_HAVE_MKL
 
-namespace {
-
-// MKL must share GCC's OpenMP runtime: its default, Intel's, would be a second one in this process.
-// Only takes effect before the first other MKL call.
-void use_threads() {
-  static const int once = mkl_set_threading_layer(MKL_THREADING_GNU);
-  (void)once;
-  mkl_set_dynamic(0);
-  mkl_set_num_threads(max_threads());
-}
-
-}  // namespace
-
 bool pardiso_available() { return true; }
 
 std::string mkl_version() {
-  use_threads();
+  use_mkl_threads();
   MKLVersion version;
   mkl_get_version(&version);
   return std::to_string(version.MajorVersion) + "." + std::to_string(version.MinorVersion) + "." +
@@ -44,7 +29,7 @@ std::string mkl_version() {
 template <class Scalar>
 DirectRun eigen_pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x, PardisoOrdering ordering) {
   using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
-  use_threads();
+  use_mkl_threads();
   Eigen::setNbThreads(max_threads());
   DirectRun run;
   const double start = wall_seconds();
@@ -76,7 +61,7 @@ DirectRun eigen_pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x, P
 
 template <class Scalar>
 std::int64_t pardiso_peak_bytes(const LowerCsc<Scalar>& a, PardisoOrdering ordering) {
-  use_threads();
+  use_mkl_threads();
   const EigenSparse<Scalar> matrix = to_eigen(a);
   Eigen::PardisoLLT<EigenSparse<Scalar>, Eigen::Lower> solver;
   if (ordering == PardisoOrdering::MinimumDegree) solver.pardisoParameterArray()[1] = 0;

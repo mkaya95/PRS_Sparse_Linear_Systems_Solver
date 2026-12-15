@@ -24,9 +24,12 @@ struct DirectRun {
   std::int64_t iterations = 0;  // iterative solvers only
 };
 
-// Eigen::SimplicialLLT with Eigen's AMD ordering. One thread: it has no parallel version.
+// Eigen's own sparse Cholesky, SimplicialLLT and SimplicialLDLT, with Eigen's AMD ordering. One thread: they have
+// no parallel version. L·D·Lᴴ also exists for indefinite matrices, so there D is checked to be positive.
 template <class Scalar>
 DirectRun eigen_simplicial(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+template <class Scalar>
+DirectRun eigen_ldlt(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
 
 // Eigen::PardisoLLT: Eigen's interface to PARDISO in Intel MKL. Needs a build with SSOLVE_MKL_DIR.
 bool pardiso_available();
@@ -40,6 +43,16 @@ DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scal
 // The most memory PARDISO says it will hold, from its analysis alone. 0 if it does not say.
 template <class Scalar>
 std::int64_t pardiso_peak_bytes(const ssolve::LowerCsc<Scalar>& a, PardisoOrdering ordering);
+
+// Eigen::CholmodSupernodalLLT: Eigen's interface to CHOLMOD of SuiteSparse, which works on dense blocks as our
+// solver does. Its parallelism is that of its BLAS. Needs a build with SSOLVE_CHOLMOD_DIR.
+bool cholmod_available();
+std::string cholmod_version();  // empty without CHOLMOD
+template <class Scalar>
+DirectRun eigen_cholmod(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+// The memory its analysis says the factorization needs. 0 without CHOLMOD.
+template <class Scalar>
+std::int64_t cholmod_peak_bytes(const ssolve::LowerCsc<Scalar>& a);
 
 // Our Cholesky (ssolve/cholesky.hpp): parallel if more than one thread is set.
 template <class Scalar>

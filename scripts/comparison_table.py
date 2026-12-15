@@ -11,7 +11,7 @@ import statistics
 import sys
 
 MACHINE_COLUMNS = ["run_id", "machine", "cpu", "physical_cores", "logical_cpus", "ram_gb", "compiler", "flags",
-                   "git_commit", "eigen_version", "mkl_version"]
+                   "git_commit", "eigen_version", "mkl_version", "cholmod_version"]
 RESULT_COLUMNS = ["matrix", "n", "nnz", "scalar", "solver", "threads", "pass", "repeat", "status", "reason",
                   "analyze_s", "factor_s", "solve_s", "total_s", "nnz_l", "flops", "iterations", "peak_mb",
                   "rel_residual", "fwd_error"]
@@ -22,12 +22,16 @@ UNSTABLE = 0.10  # the two passes' medians differ by more than this
 
 SOLVER_LABELS = {
     "eigen-simplicial": "Eigen SimplicialLLT",
-    "eigen-pardiso": "Eigen PardisoLLT (MKL)",
-    "eigen-pardiso-md": "PardisoLLT, min. stepen",
+    "eigen-ldlt": "Eigen SimplicialLDLT",
+    "eigen-cholmod": "Eigen Cholmod",
+    "eigen-pardiso": "Eigen Pardiso (MKL)",
+    "eigen-pardiso-md": "Eigen Pardiso, min. st.",
     "ours-cholesky": "naš Cholesky",
     "eigen-cg": "Eigen CG",
     "ours-cg": "naš CG",
 }
+# Eigen's direct solvers. Our solver is compared with whichever of them is the fastest on each matrix.
+EIGEN_DIRECT = ("eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-pardiso", "eigen-pardiso-md")
 STATUS_LABELS = {
     "ok": "",
     "not_positive_definite": "nije pozitivno definitna",
@@ -84,10 +88,17 @@ def find(entries, matrix, solver, threads):
     return None
 
 
-def ratio(entries, entry, reference):
-    """How many times faster `entry` is than `reference` with the same threads, or None."""
-    other = find(entries, entry["matrix"], reference, entry["threads"])
-    if entry["status"] != "ok" or other is None or other["status"] != "ok":
+def best_eigen(entries, matrix, threads):
+    """The fastest of Eigen's direct solvers on the matrix with at most that many threads, or None. At most,
+    because a parallel run that is slower than the sequential one is nobody's best."""
+    done = [entry for entry in entries if entry["matrix"] == matrix and entry["solver"] in EIGEN_DIRECT
+            and entry["threads"] <= threads and entry["status"] == "ok"]
+    return min(done, key=lambda entry: entry["total_s"], default=None)
+
+
+def ratio(entry, other):
+    """How many times faster `entry` is than `other`, or None."""
+    if entry is None or other is None or entry["status"] != "ok" or other["status"] != "ok":
         return None
     return other["total_s"] / entry["total_s"]
 
@@ -120,18 +131,17 @@ def format_table(entries):
             spread = f"{format_time(entry['min_s'])} - {format_time(entry['max_s'])}"
             notes = []
             if entry["solver"] == "ours-cholesky":
-                for reference, name in (("eigen-simplicial", "SimplicialLLT"), ("eigen-pardiso", "PardisoLLT")):
-                    value = ratio(own, entry, reference)
-                    if value is not None:
-                        notes.append(f"{value:.2f}x {name}")
+                best = best_eigen(own, matrix, entry["threads"])
+                if best is not None and entry["status"] == "ok":
+                    notes.append(f"{ratio(entry, best):.2f}x {SOLVER_LABELS[best['solver']]}, niti {best['threads']}")
             if entry["unstable"]:
                 notes.append("nestabilno")
             if status:
                 notes.append(status)
             lines.append(start + " ".join(f"{format_time(entry[key]):>10}" for key in TIMES) +
                          f"  {spread:<23} {entry['rel_residual']:>8.1e}  {', '.join(notes)}".rstrip())
-    lines += ["", "Vremena su medijan ponavljanja. Odnos: koliko puta je naš solver brži od navedenog sa istim brojem "
-                  "niti (ispod 1 je sporiji)."]
+    lines += ["", "Vremena su medijan ponavljanja. Odnos: koliko puta je naš solver brži od najbržeg Eigenovog na toj "
+                  "matrici sa najviše toliko niti (ispod 1 je sporiji)."]
     return "\n".join(lines).lstrip("\n")
 
 

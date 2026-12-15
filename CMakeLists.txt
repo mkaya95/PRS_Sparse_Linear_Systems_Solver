@@ -106,6 +106,7 @@ target_link_libraries(roofline PRIVATE ssolve)
 # Benchmark fixtures: the Eigen baselines and the optimization ladder.
 add_library(ssolve_bench STATIC
   bench/direct_cg.cpp
+  bench/eigen_cholmod.cpp
   bench/eigen_direct.cpp
   bench/eigen_kernels.cpp
   bench/eigen_pardiso.cpp
@@ -132,9 +133,26 @@ if(SSOLVE_MKL_DIR)
     message(FATAL_ERROR "SSOLVE_MKL_DIR=${SSOLVE_MKL_DIR} has no lib/libmkl_rt.so or no include/mkl_pardiso.h")
   endif()
   list(GET mkl_rt 0 mkl_rt)
-  set_source_files_properties(bench/eigen_pardiso.cpp PROPERTIES COMPILE_DEFINITIONS SSOLVE_HAVE_MKL)
+  set_property(SOURCE bench/eigen_pardiso.cpp bench/eigen_cholmod.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS SSOLVE_HAVE_MKL)
   target_include_directories(ssolve_bench SYSTEM PRIVATE "${SSOLVE_MKL_DIR}/include")
   target_link_libraries(ssolve_bench PRIVATE "${mkl_rt}")
+endif()
+
+# Eigen::CholmodSupernodalLLT is an interface to CHOLMOD. The folder holds cholmod.h and SuiteSparse_config.h in
+# include, and in lib the library with those it needs, among them the BLAS it will use (libblas.so.3 and
+# liblapack.so.3). run.sh makes one whose BLAS is MKL, so CHOLMOD and PARDISO share the same kernels.
+set(SSOLVE_CHOLMOD_DIR "" CACHE PATH "Folder with CHOLMOD's include and lib, for the eigen-cholmod baseline (optional)")
+if(SSOLVE_CHOLMOD_DIR)
+  file(GLOB cholmod_lib "${SSOLVE_CHOLMOD_DIR}/lib/libcholmod.so")
+  if(NOT cholmod_lib OR NOT EXISTS "${SSOLVE_CHOLMOD_DIR}/include/cholmod.h")
+    message(FATAL_ERROR "SSOLVE_CHOLMOD_DIR=${SSOLVE_CHOLMOD_DIR} has no lib/libcholmod.so or no include/cholmod.h")
+  endif()
+  set_property(SOURCE bench/eigen_cholmod.cpp APPEND PROPERTY COMPILE_DEFINITIONS SSOLVE_HAVE_CHOLMOD)
+  target_include_directories(ssolve_bench SYSTEM PRIVATE "${SSOLVE_CHOLMOD_DIR}/include")
+  # The old kind of run path also applies to the libraries CHOLMOD itself loads from that folder.
+  target_link_libraries(ssolve_bench PRIVATE "${cholmod_lib}" "-Wl,--disable-new-dtags"
+    "-Wl,-rpath-link,${SSOLVE_CHOLMOD_DIR}/lib" "-Wl,-rpath,${SSOLVE_CHOLMOD_DIR}/lib")
 endif()
 
 add_executable(bench_cg apps/bench_cg.cpp)

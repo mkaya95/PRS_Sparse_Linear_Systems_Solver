@@ -5,7 +5,8 @@
 //                     [--scalar auto|complex] [--long-run SECONDS --long-repeat 2]
 //        bench_direct --matrix SPEC --plan 1   prints the size of the problem as "name=value" lines: what our
 //                                              analysis says about the factor, without computing it.
-//                                              With --solver eigen-pardiso[-md], the memory PARDISO asks for
+//                                              With --solver eigen-pardiso[-md] or eigen-cholmod, only the
+//                                              memory that library asks for
 //        bench_direct --describe 1             prints the machine and build the same way
 //
 // SPEC is a generated spec such as poisson2d:100, a Matrix Market file, or a headerless "row col re [im]"
@@ -59,8 +60,10 @@ template <class Scalar>
 Solver<Scalar> find_direct_solver(const std::string& name) {
   const std::map<std::string, Solver<Scalar>> solvers = {
       {"eigen-simplicial", eigen_simplicial<Scalar>},
+      {"eigen-ldlt", eigen_ldlt<Scalar>},
       {"eigen-pardiso", pardiso<Scalar, PardisoOrdering::NestedDissection>},
       {"eigen-pardiso-md", pardiso<Scalar, PardisoOrdering::MinimumDegree>},
+      {"eigen-cholmod", eigen_cholmod<Scalar>},
       {"ours-cholesky", ours<Scalar, FactorKind::Auto>},
       {"ours-cholesky-simple", ours<Scalar, FactorKind::Simple>},
       {"ours-cholesky-multifrontal", ours<Scalar, FactorKind::Multifrontal>},
@@ -137,6 +140,10 @@ void plan(const LowerCsc<Scalar>& a, const std::string& solver_name) {
     std::printf("peak_bytes=%lld\n", static_cast<long long>(pardiso_peak_bytes(a, ordering)));
     return;
   }
+  if (solver_name == "eigen-cholmod") {
+    std::printf("peak_bytes=%lld\n", static_cast<long long>(cholmod_peak_bytes(a)));
+    return;
+  }
   Cholesky<Scalar> solver;
   solver.analyze(a, {FactorKind::Auto, max_threads() > 1});
   const CholeskyStats& stats = solver.stats();
@@ -150,7 +157,8 @@ void describe() {
   const Manifest manifest = collect_manifest();
   const std::vector<std::string> names = manifest_columns(), values = manifest_values(manifest);
   for (std::size_t i = 0; i < names.size(); ++i) std::printf("%s=%s\n", names[i].c_str(), values[i].c_str());
-  std::printf("eigen_version=%s\nmkl_version=%s\n", eigen_version().c_str(), mkl_version().c_str());
+  std::printf("eigen_version=%s\nmkl_version=%s\ncholmod_version=%s\n", eigen_version().c_str(),
+              mkl_version().c_str(), cholmod_version().c_str());
 }
 
 }  // namespace

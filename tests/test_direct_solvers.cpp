@@ -21,9 +21,11 @@ using Solvers = std::vector<
 template <class Scalar>
 Solvers<Scalar> direct_solvers() {
   Solvers<Scalar> all = {{"eigen-simplicial", eigen_simplicial<Scalar>},
+                         {"eigen-ldlt", eigen_ldlt<Scalar>},
                          {"ours-cholesky", [](const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
                             return our_cholesky(a, b, x);
                           }}};
+  if (cholmod_available()) all.push_back({"eigen-cholmod", eigen_cholmod<Scalar>});
   if (pardiso_available()) {
     for (const PardisoOrdering ordering : {PardisoOrdering::NestedDissection, PardisoOrdering::MinimumDegree}) {
       all.push_back({"eigen-pardiso", [ordering](const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
@@ -133,6 +135,15 @@ TEST(without_mkl_pardiso_says_how_to_get_it) {
   const DirectRun run = eigen_pardiso(a, x.data(), x.data());
   CHECK_EQ(run.status, std::string("skipped"));
   CHECK(run.reason.find("SSOLVE_MKL_DIR") != std::string::npos);
+}
+
+TEST(without_cholmod_it_says_how_to_get_it) {
+  if (cholmod_available()) return;
+  const LowerCsc<double> a = lower_from_csr(make_stencil(Stencil::Poisson2D, 4));
+  std::vector<double> x(16, 1.0);
+  const DirectRun run = eigen_cholmod(a, x.data(), x.data());
+  CHECK_EQ(run.status, std::string("skipped"));
+  CHECK(run.reason.find("SSOLVE_CHOLMOD_DIR") != std::string::npos);
 }
 
 TEST_MAIN()
