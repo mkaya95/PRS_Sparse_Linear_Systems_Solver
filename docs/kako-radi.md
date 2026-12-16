@@ -21,7 +21,14 @@ Pri eliminaciji nastaju nove nenule (popunjavanje). Koliko ih ima zavisi samo od
 
 1. **Sabijanje grafa** (`graph.cpp`). Redovi sa istom strukturom postaju jedan čvor. Mreže sa više nepoznatih po tački su ih pune: `ldoor` sa 952.203 reda ima samo 137.551 čvor.
 2. **Minimalni stepen** (`amd_order.cpp`). U svakom koraku eliminiše čvor sa najmanje susjeda. Brz je i za većinu matrica odličan.
-3. **Nested dissection** (`nested_dissection.cpp`). Nađe mali skup čvorova koji dijeli mrežu na dvije nezavisne polovine, polovine uredi isto tako, a separator ide na kraj. Sporiji je, ali na velikim mrežama daje mnogo manje popunjavanja. Na `G3_circuit` smanjuje broj operacija sa 3,0·10¹¹ na 0,56·10¹¹.
+3. **Nested dissection** (`nested_dissection.cpp`). Nađe mali skup čvorova koji dijeli mrežu na dvije nezavisne polovine, polovine uredi isto tako, a separator ide na kraj. Sporiji je, ali na velikim mrežama daje mnogo manje popunjavanja. Na `G3_circuit` smanjuje broj operacija sa 3,0·10¹¹ na 0,5·10¹¹.
+
+Dvije stvari poboljšavaju nested dissection:
+
+- **Mali dijelovi vide separatore oko sebe.** Dijelove do 5.000 redova uređuje minimalni stepen. On uz njih dobije i susjedne čvorove iz separatora (halo), koje ne eliminiše, ali ih broji u stepen. Bez toga bi čvorove uz rub birao prerano.
+- **Traženje separatora se ponavlja gdje se isplati.** Separator od `s` redova u faktorizaciji košta oko `s³` operacija. Zato se za velike separatore proba do deset puta i uzme se najmanji.
+
+U odnosu na našu prvu verziju nested dissectiona, broj operacija je na `ldoor` manji za 16%, na `apache2` za 18%, a na `inline_1` za 13%.
 
 Solver uvijek krene minimalnim stepenom. Ako bi faktorizacija i dalje trajala mnogo duže od uređivanja, proba i nested dissection i zadrži bolji redoslijed. Polovine se uređuju paralelno, a redoslijed ne zavisi od broja niti.
 
@@ -38,13 +45,13 @@ Bez ijednog računanja vrijednosti odredi se cijela struktura faktora (`symbolic
 Postoje dvije, a solver bira po broju operacija po nenuli faktora:
 
 - **Jednostavna** (`simple_factor.hpp`), red po red, kad je faktor vrlo rijedak (`pegase_2`, `pegase_6`). Nema troška oko blokova.
-- **Multifrontalna** (`multifrontal.hpp`), kad ima gustih blokova. Za svaki supernod sastavi gustu matricu (front), faktorizuje je i ostatak preda roditelju. Skoro sav posao je množenje gustih blokova (`dense_kernels.hpp`), koje dobro koristi keš i vektorske jedinice.
+- **Multifrontalna** (`multifrontal.hpp`), kad ima gustih blokova. Za svaki supernod sastavi gustu matricu (front), faktorizuje je i ostatak preda roditelju. Skoro sav posao je množenje gustih blokova (`dense_kernels.hpp`), koje dobro koristi keš i vektorske jedinice. Zato ova faktorizacija postiže desetak puta više operacija u sekundi od Eigenovog `SimplicialLLT`, koji radi broj po broj.
 
 Paralelno radi na dva načina, sa OpenMP zadacima: nezavisna podstabla idu različitim nitima, a veliki frontovi pri korijenu se dijele na pločice. Redoslijed sabiranja ne zavisi od niti, pa je rezultat **isti do zadnjeg bita** sa bilo kojim brojem niti.
 
 ### 4. Rješavanje
 
-Naprijed kroz `L`, pa nazad kroz `Lᴴ`, po istom stablu i istim zadacima. Jednom izračunat faktor može riješiti koliko god desnih strana.
+Naprijed kroz `L`, pa nazad kroz `Lᴴ`, po istom stablu i istim zadacima. Najviše vremena ode na čitanje faktora iz memorije, pa se u jednom prolazu obrade po četiri kolone. Jednom izračunat faktor može riješiti koliko god desnih strana.
 
 ## Iterativni solver (CG)
 
