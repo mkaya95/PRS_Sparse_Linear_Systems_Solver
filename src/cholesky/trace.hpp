@@ -14,7 +14,7 @@ enum class TaskKind {
   Node,      // a whole front, by one thread
   Assemble,  // part of a large front: the entries of A and the updates of the children
   Factor,    // part of its columns of L
-  Update     // a tile of what it passes to its parent
+  Update     // a tile of what finished columns change: in the columns to the right, and in what the parent gets
 };
 
 struct TraceEvent {
