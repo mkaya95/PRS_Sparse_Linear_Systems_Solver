@@ -26,9 +26,12 @@ constexpr Index kNone = -1;
 constexpr Index kCoarsest = 60;        // vertices at which coarsening stops
 constexpr int kGroup = 4;              // vertices that become one, at most
 constexpr int kStarts = 10;            // halves grown on the coarsest graph
-constexpr double kLargestHalf = 0.58;  // of the total weight
+constexpr Index kTriedSize = 10000;    // vertices up to which a search may be repeated
+constexpr int kTries = 10;             // how many times, at most
+constexpr double kWorthTrying = 3e4;   // see split_scales
+constexpr double kLargestHalf = 0.66;  // of the total weight
 constexpr int kSweeps = 6;             // local searches per scale, at most
-constexpr std::int64_t kLeafRows = 3000;  // pieces up to this size get minimum degree
+constexpr std::int64_t kLeafRows = 5000;  // pieces up to this size get minimum degree
 constexpr int kMaxDepth = 40;          // of the recursion, also when the halves are very uneven
 
 // A linear congruential generator, started the same way every time, so that the ordering is reproducible.
@@ -69,11 +72,10 @@ void for_neighbours(const Graph& g, const std::vector<Index>& edge_weight, Index
 
 // Every vertex once, shuffled inside blocks. On a regular mesh the natural order would always join the same
 // direction, which makes long thin vertices and poor separators. A shuffle of everything would lose the caches.
-std::vector<Index> shuffled_in_blocks(Index n) {
+std::vector<Index> shuffled_in_blocks(Index n, Random& random) {
   constexpr Index kBlock = 4096;
   std::vector<Index> order(static_cast<std::size_t>(n));
   std::iota(order.begin(), order.end(), 0);
-  Random random;
   for (Index begin = 0; begin < n; begin += kBlock) {
     for (Index i = std::min(kBlock, n - begin) - 1; i > 0; --i) {
       std::swap(order[begin + i], order[begin + random.below(i + 1)]);
@@ -90,7 +92,8 @@ struct Groups {
 };
 
 // Small groups of neighbours. Each vertex joins the group, or the single vertex, it has the heaviest edge to.
-Groups group_neighbours(const Graph& g, const std::vector<Index>& edge_weight, Index heaviest) {
+Groups group_neighbours(const Graph& g, const std::vector<Index>& edge_weight, Index heaviest,
+                        Random& random) {
   const Index n = g.size();
   Groups groups;
   groups.of.assign(static_cast<std::size_t>(n), kNone);
@@ -98,7 +101,7 @@ Groups group_neighbours(const Graph& g, const std::vector<Index>& edge_weight, I
   std::vector<signed char> members;
   members.reserve(static_cast<std::size_t>(n / 2));
   std::vector<Index> waiting;  // per vertex, a group next to it that is still one single vertex
-  for (const Index v : shuffled_in_blocks(n)) {
+  for (const Index v : shuffled_in_blocks(n, random)) {
     if (groups.of[v] != kNone) continue;
     Index best = kNone, best_edges = 0, best_weight = 0, hub = kNone, hub_edges = 0;
     for_neighbours(g, edge_weight, v, [&](Index u, Index edges) {
@@ -418,21 +421,52 @@ class Split {
   std::vector<Index> pulled_;
 };
 
-std::vector<Part> split_coarsest(const Graph& g) {
-  std::vector<Part> best;
-  double best_cost = 0.0;
-  Random random;
+struct Scored {
+  std::vector<Part> part;
+  double cost = 0.0;
+};
+
+Scored split_coarsest(const Graph& g, Random& random) {
+  Scored best;
   for (int start = 0; start < std::min<Index>(kStarts, g.size()); ++start) {
     Split split(g, std::vector<Part>(static_cast<std::size_t>(g.size()), kRight));
     split.grow(random.below(g.size()));
     split.improve();
     const double cost = split.cost();
-    if (best.empty() || cost < best_cost) {
-      best_cost = cost;
-      best = split.take();
-    }
+    if (best.part.empty() || cost < best.cost) best = {split.take(), cost};
   }
   return best;
+}
+
+// Steps 1 to 3 for a graph and, through recursion, all coarser ones. Luck decides much of the result, because the
+// first few choices on the coarse graphs cannot be undone later. So once the graph is small enough for it to be
+// cheap, the rest may be repeated, and the best separator goes on to the finer graphs.
+Scored split_scales(const Graph& g, const std::vector<Index>& edge_weight, Index heaviest, bool repeat,
+                    Random& random) {
+  if (g.size() <= kCoarsest) return split_coarsest(g, random);
+  if (repeat && g.size() <= kTriedSize) {
+    // A separator of s rows costs about s³ operations in the factorization, another search an amount proportional
+    // to the graph. So this repeats the searches near the root, and more of them if a vertex stands for many rows.
+    Scored best = split_scales(g, edge_weight, heaviest, false, random);
+    for (int attempt = 1; attempt < kTries; ++attempt) {
+      if (best.cost * best.cost * best.cost < kWorthTrying * static_cast<double>(g.entries())) break;
+      Scored next = split_scales(g, edge_weight, heaviest, false, random);
+      if (next.cost < best.cost) best = std::move(next);
+    }
+    return best;
+  }
+  const Groups groups = group_neighbours(g, edge_weight, heaviest, random);
+  if (groups.count() > 0.95 * g.size()) return split_coarsest(g, random);
+  std::vector<Part> part(static_cast<std::size_t>(g.size()));
+  {
+    const WeightedGraph smaller = contract(g, edge_weight, groups);
+    const Scored coarse = split_scales(smaller.graph, smaller.edge_weight, heaviest, repeat, random);
+    for (Index v = 0; v < g.size(); ++v) part[v] = coarse.part[groups.of[v]];
+  }
+  Split split(g, std::move(part));
+  split.improve();
+  const double cost = split.cost();
+  return {split.take(), cost};
 }
 
 }  // namespace
@@ -441,34 +475,8 @@ std::vector<Part> find_separator(const Graph& graph) {
   if (graph.size() == 0) return {};
   // A vertex heavier than this could not be in either half of an even split.
   const Index heaviest = static_cast<Index>(std::max<std::int64_t>(1, 3 * total_weight(graph) / (2 * kCoarsest)));
-  struct Scale {
-    std::vector<Index> coarse;  // the vertex here of every vertex one scale finer
-    WeightedGraph weighted;
-  };
-  std::vector<Scale> scales;
-  const std::vector<Index> all_ones;
-  const auto graph_at = [&](std::size_t scale) -> const Graph& {  // 0 is the given graph
-    return scale == 0 ? graph : scales[scale - 1].weighted.graph;
-  };
-  while (graph_at(scales.size()).size() > kCoarsest) {
-    const Graph& fine = graph_at(scales.size());
-    const std::vector<Index>& edge_weight = scales.empty() ? all_ones : scales.back().weighted.edge_weight;
-    Groups groups = group_neighbours(fine, edge_weight, heaviest);
-    if (groups.count() > 0.95 * fine.size()) break;
-    WeightedGraph smaller = contract(fine, edge_weight, groups);
-    scales.push_back({std::move(groups.of), std::move(smaller)});
-  }
-  std::vector<Part> part = split_coarsest(graph_at(scales.size()));
-  while (!scales.empty()) {
-    const std::vector<Index> coarse = std::move(scales.back().coarse);
-    scales.pop_back();
-    std::vector<Part> finer(coarse.size());
-    for (std::size_t v = 0; v < coarse.size(); ++v) finer[v] = part[coarse[v]];
-    Split split(graph_at(scales.size()), std::move(finer));
-    split.improve();
-    part = split.take();
-  }
-  return part;
+  Random random;
+  return split_scales(graph, {}, heaviest, true, random).part;
 }
 
 namespace {
@@ -503,21 +511,75 @@ Piece extract(const Piece& whole, const std::vector<Part>& part, Part side, std:
   return out;
 }
 
-// Writes the order of the piece to order[0 .. its size - 1]. A task for one half, the other goes on here.
-void dissect(Piece piece, Index* order, int depth, std::atomic<bool>& out_of_memory) {
+// What all pieces share.
+struct Whole {
+  const Graph& graph;
+  std::vector<char> separates;    // whether a vertex is in a separator. Written before the halves of it start
+  std::atomic<bool> out_of_memory;
+};
+
+// Minimum degree on a piece together with its halo, the vertices of the separators around it.
+void order_piece(const Piece& piece, const Whole& whole, Index* order) {
   const Index n = piece.graph.size();
-  const auto finish = [&] {
-    const std::vector<Index> local = amd_order(piece.graph);
-    for (Index k = 0; k < n; ++k) order[k] = piece.vertex[local[k]];
-  };
-  if (depth == kMaxDepth || total_weight(piece.graph) <= kLeafRows) return finish();
+  std::vector<Index> halo;
+  for (const Index v : piece.vertex) {
+    for (std::int64_t k = whole.graph.ptr[v]; k < whole.graph.ptr[v + 1]; ++k) {
+      if (whole.separates[whole.graph.adj[k]]) halo.push_back(whole.graph.adj[k]);
+    }
+  }
+  std::sort(halo.begin(), halo.end());
+  halo.erase(std::unique(halo.begin(), halo.end()), halo.end());
+
+  // The neighbours of a vertex inside the piece are in piece.graph. Edges between two vertices of the halo do not
+  // matter for the order, so they are left out.
+  Graph g;
+  g.weight = piece.graph.weight;
+  for (const Index h : halo) g.weight.push_back(whole.graph.weight[h]);
+  g.ptr.reserve(g.weight.size() + 1);
+  g.ptr.push_back(0);
+  std::vector<std::int64_t> halo_ptr(halo.size() + 1, 0);
+  for (Index v = 0; v < n; ++v) {
+    const auto inside = piece.graph.adj.begin();
+    g.adj.insert(g.adj.end(), inside + piece.graph.ptr[v], inside + piece.graph.ptr[v + 1]);
+    for (std::int64_t k = whole.graph.ptr[piece.vertex[v]]; k < whole.graph.ptr[piece.vertex[v] + 1]; ++k) {
+      const Index u = whole.graph.adj[k];
+      if (!whole.separates[u]) continue;
+      const Index h = static_cast<Index>(std::lower_bound(halo.begin(), halo.end(), u) - halo.begin());
+      g.adj.push_back(n + h);
+      ++halo_ptr[h + 1];
+    }
+    g.ptr.push_back(static_cast<std::int64_t>(g.adj.size()));
+  }
+  const std::int64_t inner = g.ptr[n];
+  for (std::size_t h = 0; h < halo.size(); ++h) {
+    halo_ptr[h + 1] += halo_ptr[h];
+    g.ptr.push_back(inner + halo_ptr[h + 1]);
+  }
+  g.adj.resize(static_cast<std::size_t>(inner + halo_ptr[halo.size()]));
+  for (Index v = 0; v < n; ++v) {
+    for (std::int64_t k = g.ptr[v]; k < g.ptr[v + 1]; ++k) {
+      if (g.adj[k] >= n) g.adj[inner + halo_ptr[g.adj[k] - n]++] = v;
+    }
+  }
+  const std::vector<Index> local = amd_order(g, static_cast<Index>(halo.size()));
+  for (Index k = 0; k < n; ++k) order[k] = piece.vertex[local[k]];
+}
+
+// Writes the order of the piece to order[0 .. its size - 1]. A task for one half, the other goes on here.
+void dissect(Piece piece, Whole& whole, Index* order, int depth) {
+  const Index n = piece.graph.size();
+  if (depth == kMaxDepth || total_weight(piece.graph) <= kLeafRows) return order_piece(piece, whole, order);
   const std::vector<Part> part = find_separator(piece.graph);
   Index count[3] = {0, 0, 0};
   for (const Part p : part) ++count[p];
-  if (count[kLeft] == 0 || count[kRight] == 0 || count[kSeparator] > n / 4) return finish();
+  if (count[kLeft] == 0 || count[kRight] == 0 || count[kSeparator] > n / 4) {
+    return order_piece(piece, whole, order);
+  }
   Index* at = order + count[kLeft] + count[kRight];
   for (Index v = 0; v < n; ++v) {
-    if (part[v] == kSeparator) *at++ = piece.vertex[v];
+    if (part[v] != kSeparator) continue;
+    *at++ = piece.vertex[v];
+    whole.separates[piece.vertex[v]] = 1;
   }
   Piece halves[2];
   {
@@ -528,14 +590,14 @@ void dissect(Piece piece, Index* order, int depth, std::atomic<bool>& out_of_mem
   piece = {};
 #pragma omp task default(shared)
   try {
-    dissect(std::move(halves[0]), order, depth + 1, out_of_memory);
+    dissect(std::move(halves[0]), whole, order, depth + 1);
   } catch (const std::bad_alloc&) {  // an exception must not leave a task
-    out_of_memory.store(true);
+    whole.out_of_memory.store(true);
   }
   try {
-    dissect(std::move(halves[1]), order + count[kLeft], depth + 1, out_of_memory);
+    dissect(std::move(halves[1]), whole, order + count[kLeft], depth + 1);
   } catch (const std::bad_alloc&) {  // nor this function before the task above is done
-    out_of_memory.store(true);
+    whole.out_of_memory.store(true);
   }
 #pragma omp taskwait
 }
@@ -543,20 +605,20 @@ void dissect(Piece piece, Index* order, int depth, std::atomic<bool>& out_of_mem
 }  // namespace
 
 std::vector<Index> nested_dissection_order(const Graph& graph, int threads) {
-  Piece whole;
-  whole.graph = graph;
-  whole.vertex.resize(static_cast<std::size_t>(graph.size()));
-  std::iota(whole.vertex.begin(), whole.vertex.end(), 0);
+  Whole whole{graph, std::vector<char>(static_cast<std::size_t>(graph.size()), 0), {false}};
+  Piece all;
+  all.graph = graph;
+  all.vertex.resize(static_cast<std::size_t>(graph.size()));
+  std::iota(all.vertex.begin(), all.vertex.end(), 0);
   std::vector<Index> order(static_cast<std::size_t>(graph.size()));
-  std::atomic<bool> out_of_memory(false);
 #pragma omp parallel num_threads(threads) if (threads > 1)
 #pragma omp single
   try {
-    dissect(std::move(whole), order.data(), 0, out_of_memory);
+    dissect(std::move(all), whole, order.data(), 0);
   } catch (const std::bad_alloc&) {
-    out_of_memory.store(true);
+    whole.out_of_memory.store(true);
   }
-  if (out_of_memory) throw std::bad_alloc();
+  if (whole.out_of_memory) throw std::bad_alloc();
   return order;
 }
 

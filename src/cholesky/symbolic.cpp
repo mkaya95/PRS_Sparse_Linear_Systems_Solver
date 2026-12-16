@@ -11,16 +11,30 @@ namespace {
 
 constexpr Index kNone = -1;
 
+// Returns the elimination tree, and gathers for every step the neighbours that come after it. Half of the neighbours
+// do, in no order a processor could predict, so they are told apart without a branch.
 std::vector<Index> elimination_tree(const Graph& graph, const std::vector<Index>& order,
-                                    const std::vector<Index>& position) {
+                                    std::vector<std::int64_t>& later_ptr, LargeVector<Index>& later) {
   const Index n = graph.size();
+  const std::vector<Index> position = inverse(order);
   std::vector<Index> parent(static_cast<std::size_t>(n), kNone);
   std::vector<Index> shortcut(static_cast<std::size_t>(n), kNone);  // an ancestor, to skip walked paths
+  std::vector<Index> earlier(static_cast<std::size_t>(n) + 1);
+  later_ptr.resize(static_cast<std::size_t>(n) + 1);
+  later.resize(static_cast<std::size_t>(graph.entries()) / 2 + 1);
+  std::int64_t found = 0;
   for (Index k = 0; k < n; ++k) {
     const Index v = order[k];
+    later_ptr[k] = found;
+    Index before = 0;
     for (std::int64_t p = graph.ptr[v]; p < graph.ptr[v + 1]; ++p) {
-      Index i = position[graph.adj[p]];
-      while (i != kNone && i < k) {
+      const Index i = position[graph.adj[p]];
+      earlier[before] = later[found] = i;
+      before += i < k;
+      found += i > k;
+    }
+    for (Index p = 0; p < before; ++p) {
+      for (Index i = earlier[p]; i != kNone && i < k;) {
         const Index up = shortcut[i];
         shortcut[i] = k;
         if (up == kNone) parent[i] = k;
@@ -28,6 +42,8 @@ std::vector<Index> elimination_tree(const Graph& graph, const std::vector<Index>
       }
     }
   }
+  later_ptr[n] = found;
+  later.resize(static_cast<std::size_t>(found));
   return parent;
 }
 
@@ -36,8 +52,8 @@ std::vector<Index> elimination_tree(const Graph& graph, const std::vector<Index>
 // column j has as many entries as there are subtrees through j. Here each subtree adds its weight at its leaves
 // and takes it away where two of its branches meet and above its root. The sum over the descendants of j is
 // then the number of subtrees through j.
-std::vector<Index> column_counts(const Graph& graph, const std::vector<Index>& order,
-                                 const std::vector<Index>& position, const std::vector<Index>& parent) {
+std::vector<Index> column_counts(const Graph& graph, const Elimination& steps) {
+  const std::vector<Index>& parent = steps.parent;
   const Index n = graph.size();
   const std::size_t size = static_cast<std::size_t>(n);
   std::vector<std::int64_t> sum(size, 0);
@@ -55,13 +71,13 @@ std::vector<Index> column_counts(const Graph& graph, const std::vector<Index>& o
     return root;
   };
   for (Index j = 0; j < n; ++j) {
-    const Index v = order[j];
-    if (first[j] == j) sum[j] += graph.weight[v];  // j is a leaf of the tree, and so of its own subtree
-    if (parent[j] != kNone) sum[parent[j]] -= graph.weight[v];
-    for (std::int64_t p = graph.ptr[v]; p < graph.ptr[v + 1]; ++p) {
-      const Index i = position[graph.adj[p]];
-      if (i < j || (last_leaf[i] != kNone && last_leaf[i] >= first[j])) continue;  // a leaf below j is known
-      const std::int64_t w = graph.weight[graph.adj[p]];
+    const Index own = graph.weight[steps.order[j]];
+    if (first[j] == j) sum[j] += own;  // j is a leaf of the tree, and so of its own subtree
+    if (parent[j] != kNone) sum[parent[j]] -= own;
+    for (std::int64_t p = steps.later_ptr[j]; p < steps.later_ptr[j + 1]; ++p) {
+      const Index i = steps.later[p];
+      if (last_leaf[i] >= first[j]) continue;  // a leaf below j is known
+      const std::int64_t w = graph.weight[steps.order[i]];
       sum[j] += w;
       // The branches of j and of the leaf before it meet at their lowest common ancestor. The first leaf meets
       // the root of the subtree, i, which counted itself only if it has no descendants.
@@ -117,17 +133,26 @@ std::vector<Index> inverse(const std::vector<Index>& order) {
 Elimination eliminate(const Graph& graph, const std::vector<Index>& order) {
   Elimination steps;
   const std::size_t n = order.size();
-  const std::vector<Index> tree = elimination_tree(graph, order, inverse(order));
+  std::vector<std::int64_t> later_ptr;
+  LargeVector<Index> later;
+  const std::vector<Index> tree = elimination_tree(graph, order, later_ptr, later);
   const std::vector<Index> post = postorder(tree);
   const std::vector<Index> step = inverse(post);
   steps.order.resize(n);
   steps.parent.resize(n);
+  steps.later_ptr.resize(n + 1);
+  steps.later.resize(later.size());
+  std::int64_t to = 0;
   for (std::size_t k = 0; k < n; ++k) {
-    steps.order[k] = order[post[k]];
-    steps.parent[k] = tree[post[k]] == kNone ? kNone : step[tree[post[k]]];
+    const Index old = post[k];
+    steps.order[k] = order[old];
+    steps.parent[k] = tree[old] == kNone ? kNone : step[tree[old]];
+    // Neighbours are on one path to the root, so they are still later steps.
+    steps.later_ptr[k] = to;
+    for (std::int64_t p = later_ptr[old]; p < later_ptr[old + 1]; ++p) steps.later[to++] = step[later[p]];
   }
-  steps.position = inverse(steps.order);
-  steps.count = column_counts(graph, steps.order, steps.position, steps.parent);
+  steps.later_ptr[n] = to;
+  steps.count = column_counts(graph, steps);
   for (std::size_t k = 0; k < n; ++k) {
     const Index weight = graph.weight[steps.order[k]];
     for (Index c = 0; c < weight; ++c) {
@@ -277,7 +302,7 @@ Supernodes find_supernodes(const Graph& graph, const Elimination& steps) {
     if (nodes.parent[s] != kNone) nodes.child[fill[nodes.parent[s]]++] = s;
   }
 
-  // The steps below s: those of A next to its own and those of its children, without its own.
+  // The steps below s: the later neighbours of its own and the steps below its children, without its own.
   std::vector<std::int64_t> below_ptr(blocks.size() + 1, 0);
   std::vector<Index> below;
   std::vector<Index> added(static_cast<std::size_t>(n), kNone);
@@ -288,10 +313,8 @@ Supernodes find_supernodes(const Graph& graph, const Elimination& steps) {
       added[k] = s;
       below.push_back(k);
     };
-    for (Index k = blocks[s].first; k < end; ++k) {
-      const Index v = steps.order[k];
-      for (std::int64_t p = graph.ptr[v]; p < graph.ptr[v + 1]; ++p) add(steps.position[graph.adj[p]]);
-    }
+    const std::int64_t last = steps.later_ptr[end];
+    for (std::int64_t p = steps.later_ptr[blocks[s].first]; p < last; ++p) add(steps.later[p]);
     for (std::int64_t c = nodes.child_ptr[s]; c < nodes.child_ptr[s + 1]; ++c) {
       const Index child = nodes.child[c];
       for (std::int64_t k = below_ptr[child]; k < below_ptr[child + 1]; ++k) add(below[k]);

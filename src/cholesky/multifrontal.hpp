@@ -3,11 +3,13 @@
 // Every supernode s has a front, a dense symmetric matrix over its columns and the rows below them:
 //
 //        columns   rows
-//      [   F11          ]     1. add the entries of A in these columns and the updates of the children
+//      [   F11          ]     1. add the entries of A and the updates of the children in these columns
 //      [   F21     F22  ]     2. F11 = L11·L11ᴴ,  L21 = F21·L11⁻ᴴ
-//                             3. F22 - L21·L21ᴴ is the update s passes to its parent
+//                             3. -L21·L21ᴴ and the rest of the updates of the children are the update F22 that s
+//                                passes to its parent
 //
-// L11 and L21 are stored in place as the block of s in L. F22 lives from step 1 of s to step 1 of its parent.
+// L11 and L21 are stored in place as the block of s in L. F22 lives from step 3 of s to step 3 of its parent. It is
+// first written by the product of step 3, which saves a pass over the memory to set it to zero.
 //
 // Parallelism (OpenMP tasks):
 //   - Over the tree. Small subtrees are one task each. Above them a node starts when its last child
@@ -179,6 +181,14 @@ class MultifrontalFactor {
     threads_ = threads;
     if (threads > 1) tasks_ = TreeTasks(nodes_, threads);
     values_ = {};
+    highest_ = stack_ = 0;
+    std::size_t top = 0;
+    for (Index s = 0; s < nodes_.size(); ++s) {
+      highest_ = std::max(highest_, static_cast<std::size_t>(nodes_.columns(s)) + nodes_.below(s));
+      for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) top -= nodes_.below(nodes_.child[c]);
+      top += nodes_.below(s);
+      stack_ = std::max(stack_, top);
+    }
 
     // Where every entry of A goes in L: A's column j is column j of its supernode's block.
     entry_ptr_ = std::move(lower.ptr);
@@ -247,16 +257,21 @@ class MultifrontalFactor {
   }
 
   void solve(Scalar* x) const {
-    // carry holds, for every supernode, what its columns and its subtree subtract from the rows below it.
-    AlignedArray<Scalar> carry(nodes_.rows.size());
-    const auto forward = [&](Index s, bool) { forward_node(s, x, carry.data()); };
-    const auto backward = [&](Index s, bool) { backward_node(s, x, carry.data()); };
+    // Each node passes to its parent what its columns and its subtree subtract from the rows below it. A thread
+    // that goes through a subtree alone keeps these on a stack, which stays small enough for the caches. What
+    // other threads may need goes to `shared`.
+    AlignedArray<Scalar> shared(threads_ > 1 ? nodes_.rows.size() : 0);
+    std::vector<SolveSpace> spaces;
+    const int teams = threads_ > 1 ? std::max(threads_, max_threads()) : 1;
+    for (int t = 0; t < teams; ++t) spaces.emplace_back(highest_, stack_);
+    const auto forward = [&](Index s, bool alone) { forward_node(s, alone, x, shared.data(), spaces[thread_id()]); };
+    const auto backward = [&](Index s, bool) { backward_node(s, x, spaces[thread_id()]); };
     if (threads_ > 1) {
       tasks_.up(nodes_, forward);
       tasks_.down(nodes_, backward);
     } else {
-      for (Index s = 0; s < nodes_.size(); ++s) forward(s, false);
-      for (Index s = nodes_.size() - 1; s >= 0; --s) backward(s, false);
+      for (Index s = 0; s < nodes_.size(); ++s) forward_node(s, false, x, nullptr, spaces[0]);
+      for (Index s = nodes_.size() - 1; s >= 0; --s) backward_node(s, x, spaces[0]);
     }
   }
 
@@ -287,18 +302,6 @@ class MultifrontalFactor {
     const TraceScope whole(tasks ? nullptr : trace_, s, TaskKind::Node);
     Trace* const parts = tasks ? trace_ : nullptr;
 
-    Scalar* update = nullptr;
-    if (below > 0) {
-      update = static_cast<Scalar*>(pool.take(update_bytes(s)));
-      updates[s] = update;
-      for_chunks(below, 64, tasks, [&](Index begin, Index end) {
-        const TraceScope scope(parts, s, TaskKind::Assemble);
-        for (Index j = begin; j < end; ++j) {
-          Scalar* column = update + static_cast<std::int64_t>(j) * below;
-          std::fill(column + j, column + below, Scalar(0));  // only the lower triangle is ever read
-        }
-      });
-    }
     for_chunks(columns, 32, tasks, [&](Index begin, Index end) {
       const TraceScope scope(parts, s, TaskKind::Assemble);
       std::fill(block + begin * height, block + end * height, Scalar(0));
@@ -311,9 +314,7 @@ class MultifrontalFactor {
     });
     for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) {
       const Index child = nodes_.child[c];
-      add_update(s, child, updates[child], columns, below, block, update, tasks);
-      pool.give(updates[child], update_bytes(child));
-      updates[child] = nullptr;
+      add_update(s, child, updates[child], 0, in_columns(child, columns), block, height, tasks);
     }
 
     for (Index j = 0; j < columns; j += kPanel) {
@@ -334,11 +335,13 @@ class MultifrontalFactor {
       });
     }
 
+    if (below > 0) updates[s] = static_cast<Scalar*>(pool.take(update_bytes(s)));
+    Scalar* const update = updates[s];  // only the lower triangle is ever written and read
     const Scalar* l21 = block + columns;
     const auto tile = [&](Index i, Index j) {
       const TraceScope scope(parts, s, TaskKind::Update);
       subtract_product(std::min(kTile, below - i), std::min(kTile, below - j), columns, l21 + i, height, l21 + j,
-                       height, update + i + static_cast<std::int64_t>(j) * below, below, i == j);
+                       height, update + i + static_cast<std::int64_t>(j) * below, below, i == j, true);
     };
     for (Index j = 0; j < below; j += kTile) {
       for (Index i = j; i < below; i += kTile) {
@@ -353,74 +356,104 @@ class MultifrontalFactor {
     if (tasks) {
 #pragma omp taskwait
     }
+    for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) {
+      const Index child = nodes_.child[c];
+      if (below > 0) {  // row and column `columns` of the front are row and column 0 of the update
+        add_update(s, child, updates[child], in_columns(child, columns), nodes_.below(child),
+                   update - columns - static_cast<std::int64_t>(columns) * below, below, tasks);
+      }
+      pool.give(updates[child], update_bytes(child));
+      updates[child] = nullptr;
+    }
     return -1;
   }
 
-  // Adds the update of a child to the front of its parent s.
-  void add_update(Index s, Index child, const Scalar* from, Index columns, Index below, Scalar* block, Scalar* update,
+  // How many of the rows below a child are columns of its parent. They are the first ones.
+  Index in_columns(Index child, Index columns) const {
+    const Index* const place = nodes_.place.data() + nodes_.row_ptr[child];
+    return static_cast<Index>(std::lower_bound(place, place + nodes_.below(child), columns) - place);
+  }
+
+  // Adds columns first to last of the update of a child to the front of its parent s, whose entry (0, 0) would be at
+  // `to`, with leading dimension ld.
+  void add_update(Index s, Index child, const Scalar* from, Index first, Index last, Scalar* to, std::int64_t ld,
                   bool tasks) const {
     const Index size = nodes_.below(child);
-    const std::int64_t height = static_cast<std::int64_t>(columns) + below;
-    const Index* place = nodes_.place.data() + nodes_.row_ptr[child];
-    for_chunks(size, 64, tasks && size > 256, [&](Index begin, Index end) {
+    const Index* const place = nodes_.place.data() + nodes_.row_ptr[child];
+    for_chunks(last - first, 64, tasks && size > 256, [&](Index begin, Index end) {
       const TraceScope scope(tasks ? trace_ : nullptr, s, TaskKind::Assemble);
-      for (Index j = begin; j < end; ++j) {
-        const Scalar* column = from + static_cast<std::int64_t>(j) * size;
-        const Index to = place[j];
-        if (to < columns) {
-          Scalar* target = block + to * height;
-          for (Index i = j; i < size; ++i) target[place[i]] += column[i];
-        } else {
-          Scalar* target = update + static_cast<std::int64_t>(to - columns) * below - columns;
-          for (Index i = j; i < size; ++i) target[place[i]] += column[i];
-        }
+      for (Index j = first + begin; j < first + end; ++j) {
+        const Scalar* const column = from + static_cast<std::int64_t>(j) * size;
+        Scalar* const target = to + place[j] * ld;
+        for (Index i = j; i < size; ++i) target[place[i]] += column[i];
       }
     });
   }
 
-  void forward_node(Index s, Scalar* x, Scalar* carry) const {
-    const Index columns = nodes_.columns(s), below = nodes_.below(s);
-    const std::int64_t height = static_cast<std::int64_t>(columns) + below;
-    const Scalar* block = values_.data() + nodes_.factor_ptr[s];
-    Scalar* own = x + nodes_.start[s];
-    Scalar* rest = carry + nodes_.row_ptr[s];
-    std::fill(rest, rest + below, Scalar(0));
-    for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) {
-      const Index child = nodes_.child[c];
-      for (std::int64_t k = nodes_.row_ptr[child]; k < nodes_.row_ptr[child + 1]; ++k) {
-        const Index to = nodes_.place[k];
-        (to < columns ? own[to] : rest[to - columns]) += carry[k];
-      }
-    }
-    for (Index j = 0; j < columns; ++j) {
-      const Scalar* column = block + j * height;
-      own[j] *= 1.0 / real_part(column[j]);
-      subtract_scaled(columns - j - 1, column + j + 1, own[j], own + j + 1);
-      subtract_scaled(below, column + columns, own[j], rest);
-    }
+  // What a thread needs to go through nodes in a solve.
+  struct SolveSpace {
+    SolveSpace(std::size_t highest, std::size_t stack_size) : front(highest), stack(stack_size) {}
+    AlignedArray<Scalar> front;  // x in the rows of the current front
+    AlignedArray<Scalar> stack;  // what the nodes whose parents are still to come pass on
+    std::size_t top = 0;
+  };
+
+  // With threads, whether the parent of s is not in the same task as s.
+  bool is_shared(Index s, bool alone) const {
+    return threads_ > 1 && (alone || nodes_.parent[s] < 0 || !tasks_.in_subtree(nodes_.parent[s]));
   }
 
-  void backward_node(Index s, Scalar* x, Scalar* carry) const {
+  void forward_node(Index s, bool alone, Scalar* x, Scalar* shared, SolveSpace& space) const {
     const Index columns = nodes_.columns(s), below = nodes_.below(s);
-    const std::int64_t height = static_cast<std::int64_t>(columns) + below;
-    const Scalar* block = values_.data() + nodes_.factor_ptr[s];
-    Scalar* own = x + nodes_.start[s];
-    Scalar* rest = carry + nodes_.row_ptr[s];  // now the solution in the rows below s
-    for (Index k = 0; k < below; ++k) rest[k] = x[nodes_.rows[nodes_.row_ptr[s] + k]];
-    for (Index j = columns - 1; j >= 0; --j) {
-      const Scalar* column = block + j * height;
-      const Scalar sum = dot(columns - j - 1, column + j + 1, own + j + 1) + dot(below, column + columns, rest);
-      own[j] = (own[j] - sum) * (1.0 / real_part(column[j]));
+    const Index height = columns + below;
+    Scalar* const front = space.front.data();
+    Scalar* const own = x + nodes_.start[s];
+    std::copy(own, own + columns, front);
+    std::fill(front + columns, front + height, Scalar(0));
+    const std::int64_t first_child = nodes_.child_ptr[s], last_child = nodes_.child_ptr[s + 1];
+    // The children of s are the last ones on the stack, in their order.
+    if (!alone) {
+      for (std::int64_t c = first_child; c < last_child; ++c) space.top -= nodes_.below(nodes_.child[c]);
     }
+    const Scalar* from = space.stack.data() + space.top;
+    for (std::int64_t c = first_child; c < last_child; ++c) {
+      const Index child = nodes_.child[c], size = nodes_.below(child);
+      const Index* const place = nodes_.place.data() + nodes_.row_ptr[child];
+      if (alone) from = shared + nodes_.row_ptr[child];
+      for (Index k = 0; k < size; ++k) front[place[k]] += from[k];
+      from += size;
+    }
+    solve_forward(height, columns, values_.data() + nodes_.factor_ptr[s], height, front);
+    std::copy(front, front + columns, own);
+    Scalar* to = space.stack.data() + space.top;
+    if (is_shared(s, alone)) {
+      to = shared + nodes_.row_ptr[s];
+    } else {
+      space.top += below;
+    }
+    std::copy(front + columns, front + height, to);
+  }
+
+  void backward_node(Index s, Scalar* x, SolveSpace& space) const {
+    const Index columns = nodes_.columns(s), below = nodes_.below(s);
+    const Index* const rows = nodes_.rows.data() + nodes_.row_ptr[s];
+    Scalar* const front = space.front.data();
+    Scalar* const own = x + nodes_.start[s];
+    std::copy(own, own + columns, front);
+    for (Index k = 0; k < below; ++k) front[columns + k] = x[rows[k]];
+    solve_backward(columns + below, columns, values_.data() + nodes_.factor_ptr[s], columns + below, front);
+    std::copy(front, front + columns, own);
   }
 
   Supernodes nodes_;
   TreeTasks tasks_;
   int threads_ = 1;
+  std::size_t highest_ = 0;                 // front: its columns and the rows below
+  std::size_t stack_ = 0;                   // the most rows on the stack of a solve
   Trace* trace_ = nullptr;                  // of the factorization going on
   std::vector<std::int64_t> entry_ptr_;     // the lower triangle of P A Pᵀ by columns
-  std::vector<std::int64_t> entry_source_;  // as PermutedTriangle::source
-  std::vector<Index> entry_place_;          // the row of each entry inside its supernode's block
+  LargeVector<std::int64_t> entry_source_;  // as PermutedTriangle::source
+  LargeVector<Index> entry_place_;          // the row of each entry inside its supernode's block
   AlignedArray<Scalar> values_;             // the blocks of L
 };
 

@@ -24,6 +24,10 @@ constexpr double kBlocksPayOff = 40.0;
 // at least twice that.
 constexpr double kDissectionCost = 2e4;
 
+// Entries from which on the analysis uses threads. Below, all the steps that could be shared take about a
+// millisecond together, and waking the threads up costs as much.
+constexpr std::int64_t kWorthThreads = 500000;
+
 cholesky::Elimination best_elimination(const cholesky::Graph& graph, bool is_complex, int threads,
                                        OrderingKind& ordering) {
   using namespace cholesky;
@@ -105,7 +109,8 @@ void Cholesky<Scalar>::analyze(const LowerCsc<Scalar>& a, const CholeskyOptions&
   State& s = *state_;
   s.n = a.n;
   s.nnz = a.nnz();
-  const int threads = options.parallel ? max_threads() : 1;
+  const int all = options.parallel ? max_threads() : 1;
+  const int threads = s.nnz < kWorthThreads ? 1 : all;
 
   const double start = wall_seconds();
   const CompressedGraph compressed = compress(graph_of(a.n, a.col_ptr.data(), a.row.data(), threads), threads);
@@ -133,7 +138,7 @@ void Cholesky<Scalar>::analyze(const LowerCsc<Scalar>& a, const CholeskyOptions&
   } else {
     s.multifrontal.analyze(
         find_supernodes(compressed.graph, steps),
-        permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower, threads), threads);
+        permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower, threads), all);
     stats.supernodes = s.multifrontal.supernodes();
     stats.factor_bytes = s.multifrontal.factor_bytes();
     stats.peak_bytes = s.multifrontal.peak_bytes();

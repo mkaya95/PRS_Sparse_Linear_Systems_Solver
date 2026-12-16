@@ -1,4 +1,5 @@
 // The dense kernels against loops written straight from the definitions, for every small size.
+#include <algorithm>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -24,18 +25,22 @@ std::vector<Scalar> random_matrix(std::size_t entries) {
 }
 
 template <class Scalar>
-void check_product(Index rows, Index columns, Index depth, bool lower_only) {
+void check_product(Index rows, Index columns, Index depth, bool lower_only, bool fresh = false) {
   const Index lda = rows + 3, ldb = columns + 1, ldc = rows + 2;
   const std::vector<Scalar> a = random_matrix<Scalar>(lda * depth), b = random_matrix<Scalar>(ldb * depth);
   const std::vector<Scalar> before = random_matrix<Scalar>(ldc * columns);
   std::vector<Scalar> c = before;
-  subtract_product(rows, columns, depth, a.data(), lda, b.data(), ldb, c.data(), ldc, lower_only);
+  if (fresh) {  // whatever C held must not matter
+    for (Index j = 0; j < columns; ++j) std::fill_n(c.begin() + j * ldc, rows, Scalar(std::nan("")));
+  }
+  subtract_product(rows, columns, depth, a.data(), lda, b.data(), ldb, c.data(), ldc, lower_only, fresh);
   double worst = 0.0;
   for (Index j = 0; j < columns; ++j) {
     for (Index i = 0; i < ldc; ++i) {
       Scalar expected = before[i + j * ldc];
       if (i < rows) {
         if (lower_only && i < j) continue;
+        if (fresh) expected = Scalar(0);
         for (Index p = 0; p < depth; ++p) expected -= a[i + p * lda] * conjugate(b[j + p * ldb]);
       }
       worst = std::fmax(worst, std::abs(c[i + j * ldc] - expected));
@@ -64,6 +69,37 @@ void check_factor(Index n, Index below) {
   CHECK_NEAR(worst, 0.0, 1e-11);
 }
 
+template <class Scalar>
+void check_triangular_solve(Index columns, Index below) {
+  const Index rows = columns + below, ldl = rows + 2;
+  std::vector<Scalar> l = random_matrix<Scalar>(ldl * columns);
+  for (Index j = 0; j < columns; ++j) l[j + j * ldl] = 2.0 + j % 3;
+  const std::vector<Scalar> before = random_matrix<Scalar>(rows);
+
+  // L11·y = x on top, and what is left below.
+  std::vector<Scalar> y = before;
+  for (Index j = 0; j < columns; ++j) {
+    y[j] /= l[j + j * ldl];
+    for (Index i = j + 1; i < rows; ++i) y[i] -= l[i + j * ldl] * y[j];
+  }
+  std::vector<Scalar> x = before;
+  solve_forward(rows, columns, l.data(), ldl, x.data());
+  double worst = 0.0;
+  for (Index i = 0; i < rows; ++i) worst = std::fmax(worst, std::abs(x[i] - y[i]) / (1.0 + std::abs(y[i])));
+  CHECK_NEAR(worst, 0.0, 1e-11);
+
+  std::vector<Scalar> z = before;
+  for (Index j = columns - 1; j >= 0; --j) {
+    for (Index i = j + 1; i < rows; ++i) z[j] -= conjugate(l[i + j * ldl]) * z[i];
+    z[j] /= l[j + j * ldl];
+  }
+  x = before;
+  solve_backward(rows, columns, l.data(), ldl, x.data());
+  worst = 0.0;
+  for (Index i = 0; i < rows; ++i) worst = std::fmax(worst, std::abs(x[i] - z[i]) / (1.0 + std::abs(z[i])));
+  CHECK_NEAR(worst, 0.0, 1e-11);
+}
+
 }  // namespace
 
 TEST(products_match_the_definition) {
@@ -72,11 +108,15 @@ TEST(products_match_the_definition) {
     check_product<Complex>(size, 71 - size, 1 + size % 9, false);
     check_product<double>(size, size, 5, true);
     check_product<Complex>(size, size, 5, true);
+    check_product<double>(size, 71 - size, 1 + size % 9, false, true);
+    check_product<Complex>(size, 71 - size, 1 + size % 9, false, true);
   }
   check_product<double>(401, 130, 520, false);  // more than one copied block in every direction
   check_product<Complex>(401, 130, 520, false);
   check_product<double>(401, 401, 260, true);
   check_product<Complex>(401, 401, 260, true);
+  check_product<double>(401, 401, 520, true, true);
+  check_product<Complex>(401, 401, 520, true, true);
   check_product<double>(5, 5, 0, false);
 }
 
@@ -87,6 +127,15 @@ TEST(factorizations_match_the_factor_they_were_built_from) {
   }
   check_factor<double>(300, 40);
   check_factor<Complex>(300, 40);
+}
+
+TEST(triangular_solves_match_the_definition) {
+  for (Index columns = 1; columns <= 13; ++columns) {
+    for (const Index below : {0, 1, 3, 8, 50}) {
+      check_triangular_solve<double>(columns, below);
+      check_triangular_solve<Complex>(columns, below);
+    }
+  }
 }
 
 TEST(the_failing_column_is_reported) {
