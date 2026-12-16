@@ -50,41 +50,41 @@ void for_chunks(Index count, Index chunk, bool tasks, const Body& body) {
 #pragma omp taskwait
 }
 
-// Runs every node of the supernode tree as tasks, children first (up) or parents first (down). Subtrees with
-// little work are one task: their nodes are consecutive, because supernodes are in postorder.
+// Runs every node of the supernode tree as tasks, children first (up) or parents first (down). The unit of work is a
+// subtree with little work, whose nodes are consecutive because supernodes are in postorder, or a single node above
+// those. Neighbouring small units share a task: a matrix can have thousands of them, for example rows that are not
+// connected to anything, and a task for each would cost more than its work.
 class TreeTasks {
  public:
   TreeTasks() = default;
   TreeTasks(const Supernodes& nodes, int threads) {
     const Index count = nodes.size();
-    std::vector<double> subtree(static_cast<std::size_t>(count));
+    work_.resize(static_cast<std::size_t>(count));
     first_.resize(static_cast<std::size_t>(count));
     double total = 0.0;
     for (Index s = 0; s < count; ++s) {
-      subtree[s] += supernode_work(nodes, s);
+      work_[s] += supernode_work(nodes, s);
       const std::int64_t c = nodes.child_ptr[s];
       first_[s] = c == nodes.child_ptr[s + 1] ? s : first_[nodes.child[c]];
       if (nodes.parent[s] < 0) {
-        total += subtree[s];
+        total += work_[s];
       } else {
-        subtree[nodes.parent[s]] += subtree[s];
+        work_[nodes.parent[s]] += work_[s];
       }
     }
     // Small enough to balance the threads and large enough to pay for a task.
-    const double limit = std::max(total / (16.0 * threads), 2e5);
-    in_subtree_.resize(static_cast<std::size_t>(count));
-    for (Index s = 0; s < count; ++s) in_subtree_[s] = subtree[s] <= limit;
+    limit_ = std::max(total / (16.0 * threads), 2e5);
     for (Index s = 0; s < count; ++s) {
       const Index up = nodes.parent[s];
-      const bool is_unit = !in_subtree_[s] || up < 0 || !in_subtree_[up];
+      const bool is_unit = !in_subtree(s) || up < 0 || !in_subtree(up);
       if (!is_unit) continue;
-      if (in_subtree_[s] || nodes.child_ptr[s] == nodes.child_ptr[s + 1]) leaves_.push_back(s);
+      if (in_subtree(s) || nodes.child_ptr[s] == nodes.child_ptr[s + 1]) leaves_.push_back(s);
       if (up < 0) roots_.push_back(s);
     }
   }
 
   // Whether s is part of a subtree that one task does, and the first node of the subtree of s.
-  bool in_subtree(Index s) const { return in_subtree_[s] != 0; }
+  bool in_subtree(Index s) const { return work_[s] <= limit_; }
   Index first(Index s) const { return first_[s]; }
 
   // visit(s, alone): alone means other threads may help with the node.
@@ -97,17 +97,21 @@ class TreeTasks {
     const Walk<Visit> walk{this, &nodes, &visit, waiting.data()};
 #pragma omp parallel
 #pragma omp single
-    for (const Index s : leaves_) spawn_up(walk, s);
+    for_batches(leaves_.data(), static_cast<std::int64_t>(leaves_.size()), kNoUnit,
+                [&](const Index* units, std::int64_t count) { spawn_up(walk, units, count); });
   }
   template <class Visit>
   void down(const Supernodes& nodes, const Visit& visit) const {
     const Walk<Visit> walk{this, &nodes, &visit, nullptr};
 #pragma omp parallel
 #pragma omp single
-    for (const Index s : roots_) spawn_down(walk, s);
+    for_batches(roots_.data(), static_cast<std::int64_t>(roots_.size()), kNoUnit,
+                [&](const Index* units, std::int64_t count) { spawn_down(walk, units, count, kNoUnit); });
   }
 
  private:
+  static constexpr Index kNoUnit = -1;
+
   // What a task needs. Each task has its own copy: a task can outlive the one that created it, so it must
   // not refer to that one's variables.
   template <class Visit>
@@ -118,58 +122,104 @@ class TreeTasks {
     std::atomic<Index>* waiting;  // unfinished children of every node
   };
 
+  // Splits units into runs of neighbours with at most limit_ work together, and calls run(units, count) for each.
+  // A unit with more work gets a run of its own. skip is left out of the sums.
+  template <class Run>
+  void for_batches(const Index* units, std::int64_t count, Index skip, const Run& run) const {
+    std::int64_t begin = 0;
+    double sum = 0.0;
+    for (std::int64_t i = 0; i < count; ++i) {
+      const double work = units[i] == skip ? 0.0 : work_[units[i]];
+      if (sum > 0.0 && work > 0.0 && sum + work > limit_) {
+        run(units + begin, i - begin);
+        begin = i;
+        sum = 0.0;
+      }
+      sum += work;
+    }
+    if (sum > 0.0) run(units + begin, count - begin);
+  }
+
   // Runs the unit of s: its whole subtree, or s alone.
   template <class Visit>
   static void visit_up(const Walk<Visit>& walk, Index s) {
-    if (!walk.tasks->in_subtree_[s]) return (*walk.visit)(s, true);
+    if (!walk.tasks->in_subtree(s)) return (*walk.visit)(s, true);
     for (Index k = walk.tasks->first_[s]; k <= s; ++k) (*walk.visit)(k, false);
   }
   template <class Visit>
   static void visit_down(const Walk<Visit>& walk, Index s) {
-    if (!walk.tasks->in_subtree_[s]) return (*walk.visit)(s, true);
+    if (!walk.tasks->in_subtree(s)) return (*walk.visit)(s, true);
     for (Index k = s; k >= walk.tasks->first_[s]; --k) (*walk.visit)(k, false);
   }
 
-  // The task that finishes the last child of a node goes on with the node itself.
+  // The unit that finishes the last child of a node makes the node ready. The task goes on with one of those, and
+  // any others get tasks of their own.
   template <class Visit>
-  static void spawn_up(Walk<Visit> walk, Index s) {
-#pragma omp task default(none) firstprivate(walk, s)
+  static void spawn_up(Walk<Visit> walk, const Index* units, std::int64_t count) {
+#pragma omp task default(none) firstprivate(walk, units, count)
     {
-      const std::vector<Index>& parent = walk.nodes->parent;
-      visit_up(walk, s);
-      while (parent[s] >= 0 && walk.waiting[parent[s]].fetch_sub(1, std::memory_order_acq_rel) == 1) {
-        s = parent[s];
-        visit_up(walk, s);
+      Index ready = kNoUnit;
+      for (std::int64_t i = 0; i < count; ++i) {
+        visit_up(walk, units[i]);
+        const Index up = finish(walk, units[i]);
+        if (up == kNoUnit) continue;
+        if (ready != kNoUnit) spawn_climb(walk, ready);
+        ready = up;
       }
+      climb(walk, ready);
     }
   }
+  template <class Visit>
+  static void spawn_climb(Walk<Visit> walk, Index s) {
+#pragma omp task default(none) firstprivate(walk, s)
+    climb(walk, s);
+  }
+  template <class Visit>
+  static void climb(const Walk<Visit>& walk, Index s) {
+    for (; s != kNoUnit; s = finish(walk, s)) visit_up(walk, s);
+  }
+  // The parent of s if s was the last child it waited for.
+  template <class Visit>
+  static Index finish(const Walk<Visit>& walk, Index s) {
+    const Index up = walk.nodes->parent[s];
+    if (up < 0 || walk.waiting[up].fetch_sub(1, std::memory_order_acq_rel) != 1) return kNoUnit;
+    return up;
+  }
+
   // The task of a node goes on with its largest child and leaves the others to new tasks. OpenMP may run a
   // new task at once, inside this one. As those are never the largest child, that nests at most log₂(nodes)
   // deep, also in a tree that is one long chain.
   template <class Visit>
-  static void spawn_down(Walk<Visit> walk, Index s) {
-#pragma omp task default(none) firstprivate(walk, s)
-    {
-      const Supernodes& nodes = *walk.nodes;
-      const std::vector<Index>& first = walk.tasks->first_;
-      while (true) {
-        visit_down(walk, s);
-        if (walk.tasks->in_subtree_[s] || nodes.child_ptr[s] == nodes.child_ptr[s + 1]) break;
-        Index largest = nodes.child[nodes.child_ptr[s]];
-        for (std::int64_t c = nodes.child_ptr[s] + 1; c < nodes.child_ptr[s + 1]; ++c) {
-          Index other = nodes.child[c];
-          if (other - first[other] > largest - first[largest]) std::swap(largest, other);
-          spawn_down(walk, other);
-        }
-        s = largest;
-      }
+  static void spawn_down(Walk<Visit> walk, const Index* units, std::int64_t count, Index skip) {
+#pragma omp task default(none) firstprivate(walk, units, count, skip)
+    for (std::int64_t i = 0; i < count; ++i) {
+      if (units[i] != skip) descend(walk, units[i]);
+    }
+  }
+  template <class Visit>
+  static void descend(const Walk<Visit>& walk, Index s) {
+    const Supernodes& nodes = *walk.nodes;
+    const TreeTasks& tasks = *walk.tasks;
+    while (true) {
+      visit_down(walk, s);
+      const Index* children = nodes.child.data() + nodes.child_ptr[s];
+      const std::int64_t count = nodes.child_ptr[s + 1] - nodes.child_ptr[s];
+      if (tasks.in_subtree(s) || count == 0) return;
+      const Index largest = *std::max_element(children, children + count, [&](Index a, Index b) {
+        return a - tasks.first_[a] < b - tasks.first_[b];
+      });
+      tasks.for_batches(children, count, largest, [&](const Index* units, std::int64_t length) {
+        spawn_down(walk, units, length, largest);
+      });
+      s = largest;
     }
   }
 
-  std::vector<Index> first_;       // the first node of the subtree of s
-  std::vector<char> in_subtree_;   // whether s runs inside a subtree task
-  std::vector<Index> leaves_;      // units without children: where up() starts
-  std::vector<Index> roots_;       // units without parents: where down() starts
+  double limit_ = 0.0;
+  std::vector<double> work_;    // of the subtree of s
+  std::vector<Index> first_;    // the first node of the subtree of s
+  std::vector<Index> leaves_;   // units without children: where up() starts
+  std::vector<Index> roots_;    // units without parents: where down() starts
 };
 
 template <class Scalar>
