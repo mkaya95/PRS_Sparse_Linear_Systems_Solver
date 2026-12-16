@@ -2,6 +2,7 @@
 
 results/<machine>/poredjenje.csv    the comparison with Eigen, read through scripts/comparison_table.py, so the
                                     page and the table in the terminal cannot disagree
+results/<machine>/cg.csv            conjugate gradients on the same matrices, which is why we have a direct solver
 results/<machine>/prikaz/NAME.json  what cholesky_view found inside a matrix (scripts/make_views.py)
 The CG measurements of the earlier phases come from their own CSV files, see cg_history().
 """
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import comparison_table  # noqa: E402
 
 COMPARISON = "poredjenje.csv"
+ITERATIVE = "cg.csv"
 VIEWS = "prikaz"
 
 # What each SuiteSparse matrix models.
@@ -34,7 +36,8 @@ KINDS = {
     "audikw_1": "konstrukcija (radilica)",
 }
 ENTRY_KEYS = ["matrix", "solver", "threads", "status", "reason", "repeats", "unstable", "analyze_s", "factor_s",
-              "solve_s", "total_s", "min_s", "max_s", "peak_mb", "rel_residual", "fwd_error", "nnz_l", "flops"]
+              "solve_s", "total_s", "min_s", "max_s", "peak_mb", "rel_residual", "fwd_error", "nnz_l", "flops",
+              "iterations"]
 
 
 def suite():
@@ -89,10 +92,12 @@ def machines(results_dir=None):
         path, views = folder / COMPARISON, views_in(folder)
         if not path.exists() and not views:
             continue
-        machine = {"name": folder.name, "views": views, "entries": [], "matrices": [], "about": None}
+        machine = {"name": folder.name, "views": views, "entries": [], "matrices": [], "about": None, "iterative": []}
         if path.exists():
             try:
                 machine.update(comparison(path))
+                if (folder / ITERATIVE).exists():
+                    machine["iterative"] = comparison(folder / ITERATIVE)["entries"]
             except (ValueError, KeyError, OSError) as error:
                 machine["error"] = str(error)
         out.append(machine)

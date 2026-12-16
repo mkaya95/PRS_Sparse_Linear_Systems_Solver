@@ -103,6 +103,7 @@ select, input[type="text"], input[type="number"] {
 .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; }
 .swatch.line { height: 2px; width: 16px; border-radius: 1px; }
 .swatch.dot { border-radius: 50%; width: 10px; height: 10px; }
+.swatch.dot.open { border: 2px solid var(--ink-2); }
 .swatch.dash { height: 0; width: 18px; border-top: 1.5px dashed var(--ink-2); border-radius: 0; }
 .swatch.thin { height: 6px; border-radius: 2px; }
 details.table { margin-top: 14px; }
@@ -163,6 +164,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .dot-track .limit { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--ink-2); }
 .dot-track .dot { position: absolute; top: 50%; width: 24px; height: 24px; margin: -12px; display: grid; place-items: center; }
 .dot-track .dot::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 2px var(--surface); }
+.dot-track .dot.open::before { background: var(--surface); border: 2px solid var(--dot); width: 6px; height: 6px; }
 .dot-track .dot.ours { z-index: 1; }
 .dot-track .dot.ours::before { width: 11px; height: 11px; }
 .dot-track .tick { position: absolute; transform: translateX(-50%); color: var(--ink-2); font-size: 12px; white-space: nowrap; }

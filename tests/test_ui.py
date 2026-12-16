@@ -67,6 +67,15 @@ class Data(InFolder):
                                 4: {"solver": "eigen-cholmod", "threads": 1, "ratio": 3.0}})
         self.assertFalse([e for e in machine["entries"] if "versus" in e and e["solver"] != "ours-cholesky"])
 
+    def test_conjugate_gradients_stay_apart_from_the_comparison(self):
+        self.write_comparison("stroj", [("ours-cholesky", 1, 2.0, "ok")])
+        self.write_comparison("drugi", [("ours-cg", 1, 9.0, "not_converged")])
+        (self.folder / "drugi" / "poredjenje.csv").rename(self.folder / "stroj" / "cg.csv")
+        machine, = data.machines(self.folder)
+        self.assertEqual([e["solver"] for e in machine["entries"]], ["ours-cholesky"])
+        self.assertEqual([(e["solver"], e["status"], e["total_s"]) for e in machine["iterative"]],
+                         [("ours-cg", "not_converged", 9.0)])
+
     def test_a_broken_file_says_so_and_does_not_hide_the_others(self):
         self.write_comparison("a", [("ours-cholesky", 1, 2.0, "ok")])
         self.write_comparison("b", [])

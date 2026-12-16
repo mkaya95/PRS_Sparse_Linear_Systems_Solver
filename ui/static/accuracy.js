@@ -2,27 +2,15 @@
 // Tačnost: how exact the answers are, ours against every Eigen solver.
 
 (() => {
-  // One row per matrix, one dot per solver, on a scale of powers of ten.
+  // One row per matrix, one dot per solver.
   function dots(m, threads, key, limit) {
-    const rows = m.matrices.map(({ name }) => [name, m.entries.filter((e) => e.matrix === name && solved(e) && e[key] > 0
-      && !e.solver.endsWith("-cg") && (e.threads === threads || (threads > 1 && e.threads === 1
-        && !entry(m, name, e.solver, threads))))]).filter(([, list]) => list.length);
-    const logs = rows.flatMap(([, list]) => list.map((e) => Math.log10(e[key]))).concat(limit ? [Math.log10(limit)] : []);
-    const lo = Math.floor(Math.min(...logs)), hi = Math.ceil(Math.max(...logs) + 0.01);
-    const at = (value) => (100 * (Math.log10(value) - lo)) / (hi - lo);
-    const every = hi - lo > 9 ? 2 : 1;
-    const ticks = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).filter((t) => (t - lo) % every === 0);
-    const lines = () => [...ticks.map((t) => h("span", { class: "line", style: { left: `${at(10 ** t)}%` } })),
-      limit ? h("span", { class: "limit", style: { left: `${at(limit)}%` } }) : null];
-    return h("div", null, rows.map(([name, list]) => h("div", { class: "dot-row" }, h("span", null, name),
-      h("div", { class: "dot-track" }, lines(), [...list].sort((a) => (a.solver === "ours-cholesky" ? 1 : -1)).map((e) => {
-        const ours = e.solver === "ours-cholesky";
-        return tip.on(h("span", { class: `dot${ours ? " ours" : ""}`, style: {
-          left: `${at(e[key])}%`, "--dot": `var(--${ours ? "s1" : "other-1"})` } }), name,
-        [{ value: format.power(e[key]), label: `${P08.data.labels[e.solver]}, ${format.threads(e.threads)}` }]);
-      })))),
-    h("div", { class: "dot-row", style: { height: "20px" } }, h("span"), h("div", { class: "dot-track" },
-      ticks.map((t) => h("span", { class: "tick", style: { left: `${at(10 ** t)}%` } }, format.ten(t))))));
+    const shown = (name, e) => e.matrix === name && solved(e) && e[key] > 0 && !e.solver.endsWith("-cg")
+      && (e.threads === threads || (threads > 1 && e.threads === 1 && !entry(m, name, e.solver, threads)));
+    return logDots(m.matrices.map(({ name }) => [name, m.entries.filter((e) => shown(name, e)).map((e) => {
+      const ours = e.solver === "ours-cholesky";
+      return { value: e[key], colour: `var(--${ours ? "s1" : "other-1"})`, ours, text: format.power(e[key]),
+        label: `${P08.data.labels[e.solver]}, ${format.threads(e.threads)}` };
+    })]), { limit });
   }
 
   P08.tabs.push({

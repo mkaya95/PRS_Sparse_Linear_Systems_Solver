@@ -5,7 +5,8 @@
   let showAll = false;
   const upTo = (threads) => (threads === 1 ? "na jednoj niti" : `sa najviše ${format.threads(threads)}`);
 
-  // The four variants the assignment asks for: each side with one thread and with several.
+  // The four variants the assignment asks for: each side with one thread and with several. Where none of Eigen's
+  // solvers finished, each of them says why, so that it does not look as if only ours had failed.
   function variants(m, matrix, threads) {
     const best = (limit) => m.entries.filter((e) => e.matrix === matrix && P08.data.eigen.includes(e.solver)
       && e.threads <= limit && solved(e)).sort((a, b) => a.total_s - b.total_s)[0];
@@ -13,13 +14,17 @@
     const rows = [];
     for (const count of counts) {
       const e = best(count);
-      if (!e) continue;
+      if (!e) {
+        if (count === 1) rows.push(...everySolver(m, matrix, 1).filter(([other]) => P08.data.eigen.includes(other.solver)));
+        continue;
+      }
       const name = P08.data.labels[e.solver].replace(/^Eigen /, "");
       rows.push([e, `Eigen, ${format.threads(count)}`, e.threads < count ? `${name}, brži sa ${format.threads(e.threads)}` : name]);
     }
     for (const count of counts) {
       const e = entry(m, matrix, "ours-cholesky", count);
-      if (e) rows.push([e, `naš, ${format.threads(count)}`, null]);
+      const said = rows.some(([other]) => other.solver === "ours-cholesky" && !solved(other) && other.reason === e?.reason);
+      if (e && !said) rows.push([e, `naš, ${format.threads(count)}`, null]);
     }
     return rows;
   }
