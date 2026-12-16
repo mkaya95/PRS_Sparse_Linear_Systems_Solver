@@ -5,13 +5,14 @@ scripts/suite.json lists them. The professor's files keep their names and are ch
 recorded there. --professor downloads only those three, 27 MB.
 
 A SuiteSparse matrix ends up as DATA_DIR/NAME.mtx. The main host may refuse scripted downloads, so
-each file is tried there and then on the collection's University of Florida mirror. If both
-refuse, this prints a FAILED line with the page to download the file from by browser.
+each file is tried there and then on the collection's University of Florida mirror. If neither
+sends the whole file, this prints a FAILED line with the page to download it from by browser.
 
 Example: python3 scripts/download_matrices.py --data-dir ~/p08/data --only thermal2,G3_circuit
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -19,7 +20,6 @@ import shutil
 import sys
 import tarfile
 import tempfile
-import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -70,15 +70,19 @@ def declared_rows(path):
 
 
 def download_archive(entry, archive):
-    """Saves the archive from the first host that serves it, or raises the last host's error."""
+    """Saves the archive from the first host that sends all of it, or raises the last host's error."""
     last_error = None
     for template in BASE_URLS:
         url = template.format(group=entry["group"], name=entry["name"])
         try:
             with open_url(url) as response, open(archive, "wb") as out:
                 shutil.copyfileobj(response, out)
+                size, expected = out.tell(), int(response.headers.get("Content-Length") or 0)
+            # A connection that breaks off looks like the end of the file.
+            if size < expected:
+                raise OSError(f"the connection broke off after {size} of {expected} bytes")
             return
-        except urllib.error.URLError as error:
+        except (OSError, http.client.HTTPException) as error:
             last_error = error
     raise last_error
 
@@ -139,7 +143,7 @@ def main():
         try:
             fetch(entry, args.data_dir)
             print(f"OK {name}", flush=True)
-        except (urllib.error.URLError, OSError, ValueError, tarfile.TarError, KeyError) as error:
+        except (OSError, EOFError, ValueError, KeyError, http.client.HTTPException, tarfile.TarError) as error:
             failures += 1
             print(
                 f"FAILED {name}: {error}\n"
