@@ -319,26 +319,44 @@ void solve_backward(Index rows, Index columns, const Scalar* l, std::int64_t ldl
 
 constexpr Index kSmallest = 8;  // blocks of at most this many columns are handled column by column
 
-inline Index first_half(Index n) {
-  const Index half = (n / 2 + kSmallest - 1) / kSmallest * kSmallest;
-  return half < n ? half : n - kSmallest;
+// About half of n > kSmallest columns, in whole tiles of the product that follows.
+template <class Scalar>
+Index first_half(Index n) {
+  constexpr Index tile = Tile<Scalar>::kColumns;
+  static_assert(tile <= kSmallest);
+  return (n / 2 + tile / 2) / tile * tile;
 }
 
-// B := B · L⁻ᴴ for at most kSmallest columns. Every few rows are independent of the others and go through all the
-// columns at once, so that the values stay in registers.
-inline void solve_few_columns(Index rows, Index n, const double* l, std::int64_t ldl, double* b, std::int64_t ldb) {
-  double inverse[kSmallest];
-  for (Index j = 0; j < n; ++j) inverse[j] = 1.0 / l[j + j * ldl];
-  Index i = 0;
-  for (; i + kLanes <= rows; i += kLanes) {
-    Vector x[kSmallest];
-    for (Index j = 0; j < n; ++j) {
-      Vector sum = load(b + i + j * ldb);
-      for (Index p = 0; p < j; ++p) sum -= x[p] * l[j + p * ldl];
-      x[j] = sum * inverse[j];
-      store(b + i + j * ldb, x[j]);
+// B := B · L⁻ᴴ for at most kSmallest columns, with the inverses of the diagonal of L. Every few rows are independent of
+// the others and go through all the columns at once, so that the values stay in registers. Several vectors of rows
+// together, because each step has to wait for the one before.
+template <int kVectors>
+void solve_vectors(Index n, const double* l, std::int64_t ldl, const double* inverse, double* b, std::int64_t ldb) {
+  Vector x[kSmallest][kVectors];
+  for (Index j = 0; j < n; ++j) {
+    Vector sum[kVectors];
+#pragma GCC unroll 8
+    for (int v = 0; v < kVectors; ++v) sum[v] = load(b + v * kLanes + j * ldb);
+    for (Index p = 0; p < j; ++p) {
+#pragma GCC unroll 8
+      for (int v = 0; v < kVectors; ++v) sum[v] -= x[p][v] * l[j + p * ldl];
+    }
+#pragma GCC unroll 8
+    for (int v = 0; v < kVectors; ++v) {
+      x[j][v] = sum[v] * inverse[j];
+      store(b + v * kLanes + j * ldb, x[j][v]);
     }
   }
+}
+inline void solve_few_columns(Index rows, Index n, const double* l, std::int64_t ldl, const double* inverse, double* b,
+                              std::int64_t ldb) {
+  constexpr int kTogether = 4;
+  Index i = 0;
+  for (; i + kTogether * kLanes <= rows; i += kTogether * kLanes) {
+    solve_vectors<kTogether>(n, l, ldl, inverse, b + i, ldb);
+  }
+  for (; i + 2 * kLanes <= rows; i += 2 * kLanes) solve_vectors<2>(n, l, ldl, inverse, b + i, ldb);
+  for (; i + kLanes <= rows; i += kLanes) solve_vectors<1>(n, l, ldl, inverse, b + i, ldb);
   for (; i < rows; ++i) {
     for (Index j = 0; j < n; ++j) {
       double sum = b[i + j * ldb];
@@ -347,9 +365,8 @@ inline void solve_few_columns(Index rows, Index n, const double* l, std::int64_t
     }
   }
 }
-inline void solve_few_columns(Index rows, Index n, const Complex* l, std::int64_t ldl, Complex* b, std::int64_t ldb) {
-  double inverse[kSmallest];
-  for (Index j = 0; j < n; ++j) inverse[j] = 1.0 / l[j + j * ldl].real();
+inline void solve_few_columns(Index rows, Index n, const Complex* l, std::int64_t ldl, const double* inverse, Complex* b,
+                              std::int64_t ldb) {
   for (Index i = 0; i < rows; i += kLanes) {
     const int count = static_cast<int>(std::min<Index>(kLanes, rows - i));
     Vector re[kSmallest], im[kSmallest];
@@ -385,13 +402,15 @@ template <class Scalar>
 void solve_from_right(Index rows, Index n, const Scalar* l, std::int64_t ldl, Scalar* b, std::int64_t ldb) {
   if (rows <= 0) return;
   if (n > kSmallest) {
-    const Index half = first_half(n);
+    const Index half = first_half<Scalar>(n);
     solve_from_right(rows, half, l, ldl, b, ldb);
     subtract_product(rows, n - half, half, b, ldb, l + half, ldl, b + half * ldb, ldb);
     solve_from_right(rows, n - half, l + half + half * ldl, ldl, b + half * ldb, ldb);
     return;
   }
-  solve_few_columns(rows, n, l, ldl, b, ldb);
+  double inverse[kSmallest];
+  for (Index j = 0; j < n; ++j) inverse[j] = 1.0 / real_part(l[j + j * ldl]);
+  solve_few_columns(rows, n, l, ldl, inverse, b, ldb);
 }
 
 // Replaces the lower triangle of A by L with A = L·Lᴴ. Returns -1, or the first column whose pivot is not
@@ -399,7 +418,7 @@ void solve_from_right(Index rows, Index n, const Scalar* l, std::int64_t ldl, Sc
 template <class Scalar>
 Index factor_block(Index n, Scalar* a, std::int64_t lda) {
   if (n > kSmallest) {
-    const Index half = first_half(n);
+    const Index half = first_half<Scalar>(n);
     Index failed = factor_block(half, a, lda);
     if (failed >= 0) return failed;
     Scalar* below = a + half;

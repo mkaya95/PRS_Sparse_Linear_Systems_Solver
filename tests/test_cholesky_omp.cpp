@@ -75,6 +75,29 @@ TEST(complex_results_do_not_depend_on_the_threads) {
   check_thread_counts(forest(25, 30));
 }
 
+// Two blocks of 250 rows that are each connected to the same 850 rows: fronts with more columns, and more rows below
+// them, than the factorization handles at once.
+TEST(fronts_wider_than_one_step_work) {
+  const Index wide = 250, shared = 850;
+  Triplets<double> a;
+  Triplets<Complex> b;
+  a.n = b.n = 2 * wide + shared;
+  for (Index i = 0; i < a.n; ++i) {
+    a.add(i, i, 1.0 + a.n);
+    b.add(i, i, 1.0 + a.n);
+    for (Index j = 0; j < i; ++j) {
+      if (i < 2 * wide && j < wide && i >= wide) continue;
+      const double re = ((i * 7 + j * 3) % 11 - 5) / 10.0, im = ((i * 5 + j) % 7 - 3) / 10.0;
+      a.add(i, j, re);
+      a.add(j, i, re);
+      b.add(i, j, Complex(re, im));
+      b.add(j, i, Complex(re, -im));
+    }
+  }
+  check_thread_counts(lower_from_triplets(a));
+  check_thread_counts(lower_from_triplets(b));
+}
+
 TEST(a_tree_that_is_one_long_chain_works) {
   // Tridiagonal, and with a few long-range links so that the chain also has side branches.
   Triplets<double> a;

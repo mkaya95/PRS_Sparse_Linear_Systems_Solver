@@ -341,6 +341,7 @@ class MultifrontalFactor {
 
   static constexpr Index kPanel = 64;   // columns factorized before the rows below are updated
   static constexpr Index kTile = 192;   // rows and columns of a tile
+  static constexpr Index kWide = 768;   // columns of the update computed at once when there are no tiles
   static constexpr double kWorthTasks = 4e6;  // multiply-adds in a front that pay for tile tasks
 
   // Steps 1 to 3 above. Returns -1 or the column whose pivot was not positive.
@@ -367,44 +368,56 @@ class MultifrontalFactor {
       add_update(s, child, updates[child], 0, in_columns(child, columns), block, height, tasks);
     }
 
-    for (Index j = 0; j < columns; j += kPanel) {
-      const Index width = std::min(kPanel, columns - j);
-      Scalar* diagonal = block + j + j * height;
-      {
-        const TraceScope scope(parts, s, TaskKind::Factor);
-        subtract_product(width, width, j, block + j, height, block + j, height, diagonal, height, true);
-        const Index bad = factor_block(width, diagonal, height);
-        if (bad >= 0) return first + j + bad;
+    for (Index left = 0; left < columns; left += kTile) {
+      const Index right = std::min(left + kTile, columns);
+      if (left > 0) {  // everything that the columns further left change in this group of columns
+        const Index rows_left = static_cast<Index>(height) - left;
+        for_chunks(rows_left, tasks ? kTile : rows_left, tasks, [&](Index begin, Index end) {
+          const TraceScope scope(parts, s, TaskKind::Factor);
+          const Scalar* rows = block + left + begin;
+          subtract_product(end - begin, right - left, left, rows, height, block + left, height,
+                           block + left + begin + left * height, height, begin == 0);
+        });
       }
-      const Index top = j + width;
-      for_chunks(static_cast<Index>(height) - top, kTile, tasks, [&](Index begin, Index end) {
-        const TraceScope scope(parts, s, TaskKind::Factor);
-        Scalar* rows = block + top + begin;
-        subtract_product(end - begin, width, j, rows, height, block + j, height, rows + j * height, height);
-        solve_from_right(end - begin, width, diagonal, height, rows + j * height, height);
-      });
+      for (Index j = left; j < right; j += kPanel) {
+        const Index width = std::min(kPanel, right - j), before = j - left;
+        Scalar* diagonal = block + j + j * height;
+        const Scalar* across = block + j + left * height;
+        {
+          const TraceScope scope(parts, s, TaskKind::Factor);
+          subtract_product(width, width, before, across, height, across, height, diagonal, height, true);
+          const Index bad = factor_block(width, diagonal, height);
+          if (bad >= 0) return first + j + bad;
+        }
+        const Index top = j + width;
+        for_chunks(static_cast<Index>(height) - top, kTile, tasks, [&](Index begin, Index end) {
+          const TraceScope scope(parts, s, TaskKind::Factor);
+          Scalar* rows = block + top + begin + j * height;
+          subtract_product(end - begin, width, before, block + top + begin + left * height, height, across, height, rows,
+                           height);
+          solve_from_right(end - begin, width, diagonal, height, rows, height);
+        });
+      }
     }
 
     if (below > 0) updates[s] = static_cast<Scalar*>(pool.take(update_bytes(s)));
     Scalar* const update = updates[s];  // only the lower triangle is ever written and read
     const Scalar* l21 = block + columns;
-    const auto tile = [&](Index i, Index j) {
+    const auto tile = [&](Index i, Index j, Index rows, Index width) {
       const TraceScope scope(parts, s, TaskKind::Update);
-      subtract_product(std::min(kTile, below - i), std::min(kTile, below - j), columns, l21 + i, height, l21 + j,
-                       height, update + i + static_cast<std::int64_t>(j) * below, below, i == j, true);
+      subtract_product(std::min(rows, below - i), std::min(width, below - j), columns, l21 + i, height, l21 + j, height,
+                       update + i + static_cast<std::int64_t>(j) * below, below, i == j, true);
     };
-    for (Index j = 0; j < below; j += kTile) {
-      for (Index i = j; i < below; i += kTile) {
-        if (tasks) {
+    if (tasks) {
+      for (Index j = 0; j < below; j += kTile) {
+        for (Index i = j; i < below; i += kTile) {
 #pragma omp task default(shared) firstprivate(i, j)
-          tile(i, j);
-        } else {
-          tile(i, j);
+          tile(i, j, kTile, kTile);
         }
       }
-    }
-    if (tasks) {
 #pragma omp taskwait
+    } else {  // in as few products as possible, because each one copies its factors
+      for (Index j = 0; j < below; j += kWide) tile(j, j, below, kWide);
     }
     for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) {
       const Index child = nodes_.child[c];
