@@ -254,6 +254,18 @@ TEST(every_ordering_solves_the_system) {
   CHECK_EQ(std::string(to_string(OrderingKind::NestedDissection)), std::string("nested-dissection"));
 }
 
+TEST(a_matrix_of_separate_blocks_is_ordered_by_minimum_degree) {
+  // No order has less work than another here, however large the blocks are.
+  Triplets<double> a;
+  a.n = 600;
+  for (Index i = 0; i < a.n; ++i) {
+    for (Index j = i / 200 * 200; j < i / 200 * 200 + 200; ++j) a.add(i, j, i == j ? 300.0 : -1.0);
+  }
+  Cholesky<double> solver;
+  solver.analyze(lower_from_triplets(a));
+  CHECK(solver.stats().ordering == OrderingKind::MinimumDegree);
+}
+
 TEST(auto_tries_nested_dissection_only_for_expensive_factorizations) {
   const auto analyzed = [](const LowerCsc<double>& a, OrderingKind ordering) {
     Cholesky<double> solver;
