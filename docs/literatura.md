@@ -13,9 +13,11 @@ Kod je pisan iz opisa u radovima. Ništa nije kopirano iz biblioteka.
 | Separatori na više nivoa | G. Karypis, V. Kumar: *A Fast and High Quality Multilevel Scheme for Partitioning Irregular Graphs*, SIAM J. Sci. Comput. 20(1), 1998. [doi](https://doi.org/10.1137/S1064827595287997) | isto |
 | Popravljanje separatora | B. Hendrickson, E. Rothberg: *Improving the Run Time and Quality of Nested Dissection Ordering*, SIAM J. Sci. Comput. 20(2), 1998 | isto |
 | Lokalna pretraga | C. Fiduccia, R. Mattheyses: *A Linear-Time Heuristic for Improving Network Partitions*, DAC 1982 | isto |
+| Nested dissection i minimalni stepen zajedno (halo) | F. Pellegrini, J. Roman, P. Amestoy: *Hybridizing Nested Dissection and Halo Approximate Minimum Degree for Efficient Sparse Matrix Ordering*, Concurrency: Practice and Experience 12(2–3), 2000. [doi](https://doi.org/10.1002/%28SICI%291096-9128%28200002/03%2912%3A2/3%3C69%3A%3AAID-CPE472%3E3.0.CO%3B2-W) | `src/cholesky/amd_order.cpp`, `nested_dissection.cpp` |
 | Eliminaciono stablo | J. Liu: *The Role of Elimination Trees in Sparse Factorization*, SIAM J. Matrix Anal. Appl. 11(1), 1990. [doi](https://doi.org/10.1137/0611010) | `src/cholesky/symbolic.cpp` |
 | Broj nenula u kolonama L | J. Gilbert, E. Ng, B. Peyton: *An Efficient Algorithm to Compute Row and Column Counts for Sparse Cholesky Factorization*, SIAM J. Matrix Anal. Appl. 15(4), 1994 | isto |
 | Multifrontalna faktorizacija | I. Duff, J. Reid: *The Multifrontal Solution of Indefinite Sparse Symmetric Linear Equations*, ACM TOMS 9(3), 1983. [doi](https://doi.org/10.1145/356044.356047) | `src/cholesky/multifrontal.hpp` |
+| Množenje gustih blokova | K. Goto, R. van de Geijn: *Anatomy of High-Performance Matrix Multiplication*, ACM TOMS 34(3), 2008. [doi](https://doi.org/10.1145/1356052.1356053) | `src/cholesky/dense_kernels.hpp` |
 | Kad se isplate gusti blokovi | Y. Chen, T. Davis, W. Hager, S. Rajamanickam: *Algorithm 887: CHOLMOD*, ACM TOMS 35(3), 2008. [doi](https://doi.org/10.1145/1391989.1391995) | `src/cholesky/cholesky.cpp` |
 | Faktorizacija red po red | T. Davis: *Direct Methods for Sparse Linear Systems*, SIAM, 2006 | `src/cholesky/simple_factor.hpp` |
 | Format SELL-C-σ | M. Kreutzer, G. Hager, G. Wellein, H. Fehske, A. Bishop, 2014. [arXiv:1307.6209](https://arxiv.org/abs/1307.6209) | `include/ssolve/sell.hpp` |

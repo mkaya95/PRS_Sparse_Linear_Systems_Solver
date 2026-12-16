@@ -44,6 +44,7 @@ cd PRS_Sparse_Linear_Systems_Solver
 
 ./run.sh setup            # cmake, Eigen, Intel MKL, CHOLMOD i tri profesorove matrice
 ./run.sh bench --quick    # poređenje na profesorovim matricama, oko 1 min
+./run.sh provjera         # isto poređenje u jednom kratkom programu, bez ostatka našeg koda za mjerenje
 ./run.sh ui               # rezultati u browseru, na http://localhost:8008
 ```
 
@@ -54,6 +55,7 @@ cd PRS_Sparse_Linear_Systems_Solver
 | `./run.sh test` | svi testovi, sa provjerama memorije (ASan i UBSan) |
 | `./run.sh setup --sve` | preuzima i deset velikih matrica iz SuiteSparse kolekcije, nekoliko GB |
 | `./run.sh bench` | poređenje na svim matricama iz foldera `data/` |
+| `./run.sh provjera ldoor 6` | kratka provjera na jednoj matrici iz foldera `data/`, sa 6 niti |
 | `./run.sh prikaz` | slike matrica i snimak rada niti za stranicu |
 | `./run.sh rezultati` | ponovo ispisuje sačuvane tabele |
 | `./run.sh ui --izvoz prikaz.html` | cijela stranica kao jedan fajl, koji se otvara i bez servera |
@@ -82,13 +84,13 @@ Svako mjerenje je cijelo rješavanje: **analiza** (redoslijed eliminacije i stru
 | Solver | Šta je | Niti |
 | --- | --- | --- |
 | Eigen SimplicialLLT, SimplicialLDLT | Eigenova vlastita faktorizacija | 1 |
-| Eigen Cholmod | CHOLMOD (SuiteSparse) kroz Eigen, sa MKL BLAS-om | više |
-| Eigen Pardiso | Intel MKL PARDISO kroz Eigen, sa oba svoja redoslijeda | više |
+| Eigen Cholmod | CHOLMOD (SuiteSparse) kroz Eigenov `CholmodDecomposition`, sa MKL BLAS-om. Sam bira metodu, a mjeri se i samo sa minimalnim stepenom (AMD) | više |
+| Eigen Pardiso | Intel MKL PARDISO kroz Eigenov `PardisoLLT`, sa sva tri svoja redoslijeda | više |
 | **naš Cholesky** | `src/cholesky/` | više |
 
 Uslovi su isti za sve:
 
-- svi solveri dobijaju istu matricu, istu desnu stranu i iste opcije kompajlera (`-O3 -march=native`);
+- svi solveri dobijaju istu matricu, istu desnu stranu i iste opcije kompajlera (`-O3 -march=native`). Matrica ih čeka u njihovom formatu, pa se kopiranje ne mjeri;
 - svaki solver radi u svom procesu, sa nitima vezanim za jezgre;
 - ponavljanja idu u dva prolaza, drugi obrnutim redom. Ako se prolazi razlikuju više od 10%, uz rezultat piše `nestabilno`;
 - vrijeme je medijan, a rezidual `‖b − A·x‖ / ‖b‖` računa kod odvojen od svih solvera. Rješenje se prihvata ako je ispod 10⁻¹⁰.
