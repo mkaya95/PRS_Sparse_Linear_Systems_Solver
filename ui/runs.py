@@ -22,10 +22,14 @@ class InputError(ValueError):
     pass
 
 
-def data_dir():
-    """The folder run.sh uses."""
-    path = pathlib.Path(os.path.expanduser(os.environ.get("P08_DATA", "data")))
+def folder(variable, default):
+    """A folder run.sh uses."""
+    path = pathlib.Path(os.path.expanduser(os.environ.get(variable, default)))
     return path if path.is_absolute() else ROOT / path
+
+
+def data_dir():
+    return folder("P08_DATA", "data")
 
 
 def why_not():
