@@ -51,6 +51,19 @@ TEST(three_columns_are_a_real_matrix) {
   CHECK_EQ(a.real.nnz(), 3);
 }
 
+TEST(a_first_line_with_the_sizes_is_not_an_entry) {
+  const HpdInput real = parse("2 2 4\n1 1 2\n2 1 -1\n1 2 -1\n2 2 3\n");
+  CHECK_EQ(real.real.nnz(), 3);
+  CHECK_EQ(real.real.val[2], 3.0);
+  const HpdInput complex = parse("2 2 4\n1 1 2 0\n2 1 1 -1\n1 2 1 1\n2 2 3 0\n");
+  CHECK(complex.is_complex);
+  CHECK(complex.complex.val[2] == Complex(3, 0));
+  // The same shape of line inside the file, or one that counts something else, is an entry.
+  CHECK_EQ(parse("1 1 2\n2 2 4\n2 1 -1\n1 2 -1\n").real.val[2], 4.0);
+  CHECK_EQ(parse("2 2 5\n1 1 2\n2 1 -1\n1 2 -1\n").real.val[2], 5.0);
+  CHECK_THROWS_WITH(parse("1 1 2\n2 1 -1\n1 2 -1 0\n2 2 3\n"), "unexpected text after the entry");
+}
+
 TEST(duplicates_are_summed) {
   const HpdInput a = parse("1 1 2 0\n1 1 2 0\n");
   CHECK_EQ(a.real.nnz(), 1);

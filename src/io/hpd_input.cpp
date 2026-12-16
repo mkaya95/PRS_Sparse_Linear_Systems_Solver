@@ -77,23 +77,40 @@ double read_value(Tokens& tokens, const LineReader& lines) {
   return value;
 }
 
-// "row col re" or "row col re im" on every line. The first line decides which.
+// "row col re" or "row col re im" on every line. The first line decides which. Some files start with a line of sizes,
+// "rows columns entries". Read as an entry it would silently change the matrix, so it is recognised: either the lines
+// after it are longer, or it names the last row and column and exactly as many entries as follow.
 HpdInput parse_headerless(std::string_view content, const std::string& name, ScalarChoice choice) {
   LineReader lines(content, name);
   Triplets<Complex> a;
   a.row.reserve(content.size() / 16);
   a.col.reserve(content.size() / 16);
   a.val.reserve(content.size() / 16);
+  const auto count_words = [](std::string_view text) {
+    Tokens counting(text);
+    std::string_view word;
+    int words = 0;
+    while (counting.next(word)) ++words;
+    return words;
+  };
+  const auto drop_sizes = [&a] {
+    a.row.erase(a.row.begin());
+    a.col.erase(a.col.begin());
+    a.val.erase(a.val.begin());
+  };
   int columns = 0;
+  bool sizes_dropped = false;
   std::string_view line;
   while (lines.next_data(line)) {
     if (columns == 0) {
-      Tokens counting(line);
-      std::string_view word;
-      while (counting.next(word)) ++columns;
+      columns = count_words(line);
       if (columns != 3 && columns != 4) {
         lines.fail("expected a %%MatrixMarket banner or lines of 'row col re [im]'");
       }
+    } else if (columns == 3 && a.val.size() == 1 && !sizes_dropped && count_words(line) == 4) {
+      columns = 4;
+      drop_sizes();
+      sizes_dropped = true;
     }
     Tokens tokens(line);
     const std::int64_t row = read_index(tokens, lines, "row");
@@ -106,6 +123,10 @@ HpdInput parse_headerless(std::string_view content, const std::string& name, Sca
     a.n = std::max(a.n, static_cast<Index>(std::max(row, col)));
   }
   if (columns == 0) throw std::runtime_error(name + ": the file has no entries");
+  if (!sizes_dropped && columns == 3 && a.val.size() > 1 && a.row[0] == a.n - 1 && a.col[0] == a.n - 1 &&
+      a.val[0].real() == static_cast<double>(a.val.size() - 1)) {
+    drop_sizes();
+  }
   return from_complex(a, choice);
 }
 
