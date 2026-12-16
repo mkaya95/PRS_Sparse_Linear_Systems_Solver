@@ -255,6 +255,47 @@ TEST(nested_dissection_is_a_permutation_and_does_not_depend_on_the_threads) {
   }
 }
 
+// Rows that are connected to nothing must not keep the graph from getting coarser, nor spoil the balance.
+TEST(loose_rows_do_not_spoil_the_separators) {
+  const Graph cube = graph(lower_from_csr(make_stencil(Stencil::Poisson3D, 20)));
+  Graph mixed;  // every vertex of the cube is followed by two loose ones
+  mixed.ptr.push_back(0);
+  for (Index v = 0; v < cube.size(); ++v) {
+    for (std::int64_t k = cube.ptr[v]; k < cube.ptr[v + 1]; ++k) mixed.adj.push_back(3 * cube.adj[k]);
+    for (int i = 0; i < 3; ++i) {
+      mixed.ptr.push_back(static_cast<std::int64_t>(mixed.adj.size()));
+      mixed.weight.push_back(1);
+    }
+  }
+  const double alone = eliminate(cube, nested_dissection_order(cube)).squares;
+  const double loose = 2.0 * cube.size();
+  CHECK(eliminate(mixed, nested_dissection_order(mixed)).squares - loose < 1.2 * alone);
+}
+
+TEST(a_hopeless_dissection_stops_and_the_others_do_not) {
+  // Random graphs have no small separators.
+  std::mt19937 random(5);
+  Triplets<double> a;
+  a.n = 8000;
+  for (Index i = 0; i < a.n; ++i) a.add(i, i, 1.0);
+  for (int k = 0; k < 24000; ++k) {
+    const Index i = static_cast<Index>(random() % 8000), j = static_cast<Index>(random() % 8000);
+    if (i == j) continue;
+    a.add(i, j, 1.0);
+    a.add(j, i, 1.0);
+  }
+  const LowerCsc<double> lower = lower_from_triplets(a);
+  const Graph hopeless = graph(lower);
+  CHECK(nested_dissection_order(hopeless, 1, eliminate(hopeless, amd_order(hopeless)).squares).empty());
+  CHECK_EQ(nested_dissection_order(hopeless).size(), 8000u);
+  for (const auto& [stencil, side] : {std::pair(Stencil::Poisson2D, 250), std::pair(Stencil::Poisson2D, 700),
+                                      std::pair(Stencil::Poisson3D, 26), std::pair(Stencil::Poisson3D, 70),
+                                      std::pair(Stencil::Point27, 26)}) {
+    const Graph grid = graph(lower_from_csr(make_stencil(stencil, side)));
+    CHECK(!nested_dissection_order(grid, 1, eliminate(grid, amd_order(grid)).squares).empty());
+  }
+}
+
 TEST(nested_dissection_beats_minimum_degree_on_a_large_3d_mesh) {
   const Graph g = graph(lower_from_csr(make_stencil(Stencil::Point27, 30)));
   CHECK(eliminate(g, nested_dissection_order(g)).squares < 0.8 * eliminate(g, amd_order(g)).squares);

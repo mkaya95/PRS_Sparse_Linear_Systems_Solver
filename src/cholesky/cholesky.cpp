@@ -30,21 +30,37 @@ constexpr Index kSmallGraph = 50000;
 // millisecond together, and waking the threads up costs as much.
 constexpr std::int64_t kWorthThreads = 500000;
 
+// The part of Elimination::squares that no order avoids: the rows of one vertex are a dense block on the diagonal.
+// In a matrix with few entries outside of these blocks it would outweigh all the rest.
+double unavoidable_squares(const cholesky::Graph& graph) {
+  double sum = 0.0;
+  for (const double rows : graph.weight) sum += rows * (rows + 1) * (2 * rows + 1) / 6;
+  return sum;
+}
+
 cholesky::Elimination best_elimination(const cholesky::Graph& graph, bool is_complex, int threads,
                                        OrderingKind& ordering) {
   using namespace cholesky;
   Elimination best;
   if (ordering != OrderingKind::NestedDissection) {
     best = eliminate(graph, amd_order(graph));
-    const double work = is_complex ? 4.0 * best.squares : best.squares;
+    const double avoidable = best.squares - unavoidable_squares(graph);
+    const double work = is_complex ? 4.0 * avoidable : avoidable;
     const double times = graph.size() < kSmallGraph ? 5.0 : 2.0;
     if (ordering == OrderingKind::MinimumDegree ||
-        work < times * kDissectionCost * static_cast<double>(graph.entries())) {
+        work <= times * kDissectionCost * static_cast<double>(graph.entries())) {
       ordering = OrderingKind::MinimumDegree;
       return best;
     }
   }
-  Elimination dissected = eliminate(graph, nested_dissection_order(graph, threads));
+  const bool choose = ordering == OrderingKind::Auto;
+  const std::vector<Index> order = choose ? nested_dissection_order(graph, threads, best.squares)
+                                          : nested_dissection_order(graph, threads);
+  if (order.empty()) {
+    ordering = OrderingKind::MinimumDegree;
+    return best;
+  }
+  Elimination dissected = eliminate(graph, order);
   if (ordering == OrderingKind::Auto && best.squares <= dissected.squares) {
     ordering = OrderingKind::MinimumDegree;
     return best;

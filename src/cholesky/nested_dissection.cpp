@@ -11,7 +11,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstdlib>
 #include <cstdint>
+#include <limits>
 #include <new>
 #include <numeric>
 #include <utility>
@@ -31,8 +34,20 @@ constexpr int kTries = 10;             // how many times, at most
 constexpr double kWorthTrying = 3e4;   // see split_scales
 constexpr double kLargestHalf = 0.66;  // of the total weight
 constexpr int kSweeps = 6;             // local searches per scale, at most
-constexpr std::int64_t kLeafRows = 5000;  // pieces up to this size get minimum degree
+static const std::int64_t kLeafRows = getenv("LEAF") ? atol(getenv("LEAF")) : 5000;  // pieces up to this size get minimum degree
 constexpr int kMaxDepth = 40;          // of the recursion, also when the halves are very uneven
+constexpr double kNoLimit = std::numeric_limits<double>::infinity();
+
+// Whether an elimination that starts with a separator of s rows has no chance to stay below squares_to_beat. The
+// separator alone, a dense block, has s³/3 squares. The whole graph has many times that: measured, 13 to 24 times on
+// cubes, more on flat meshes, and 6 times on random graphs.
+//
+// On a coarser graph, where a vertex stands for w rows, the separator is still as thick as such a vertex. That is √w
+// rows on a flat mesh and ∛w on a solid one, so it can still become √w times smaller.
+bool is_hopeless(std::int64_t separator_rows, double rows_per_vertex, double squares_to_beat) {
+  const double s = static_cast<double>(separator_rows) / std::sqrt(rows_per_vertex);
+  return 2.0 * s * s * s > squares_to_beat;
+}
 
 // A linear congruential generator, started the same way every time, so that the ordering is reproducible.
 class Random {
@@ -92,6 +107,7 @@ struct Groups {
 };
 
 // Small groups of neighbours. Each vertex joins the group, or the single vertex, it has the heaviest edge to.
+// Vertices without neighbours join each other: alone they would keep the graph from getting smaller.
 Groups group_neighbours(const Graph& g, const std::vector<Index>& edge_weight, Index heaviest,
                         Random& random) {
   const Index n = g.size();
@@ -101,8 +117,19 @@ Groups group_neighbours(const Graph& g, const std::vector<Index>& edge_weight, I
   std::vector<signed char> members;
   members.reserve(static_cast<std::size_t>(n / 2));
   std::vector<Index> waiting;  // per vertex, a group next to it that is still one single vertex
+  Index loose = kNone;         // the group of vertices without neighbours that still has room
   for (const Index v : shuffled_in_blocks(n, random)) {
     if (groups.of[v] != kNone) continue;
+    if (g.ptr[v] == g.ptr[v + 1]) {
+      if (loose == kNone || groups.weight[loose] + g.weight[v] > heaviest) {
+        loose = groups.count();
+        groups.weight.push_back(0);
+        members.push_back(0);
+      }
+      groups.of[v] = loose;
+      groups.weight[loose] += g.weight[v];
+      continue;
+    }
     Index best = kNone, best_edges = 0, best_weight = 0, hub = kNone, hub_edges = 0;
     for_neighbours(g, edge_weight, v, [&](Index u, Index edges) {
       if (edges > hub_edges) {
@@ -424,6 +451,7 @@ class Split {
 struct Scored {
   std::vector<Part> part;
   double cost = 0.0;
+  std::int64_t rows = 0;  // of the separator
 };
 
 Scored split_coarsest(const Graph& g, Random& random) {
@@ -433,24 +461,29 @@ Scored split_coarsest(const Graph& g, Random& random) {
     split.grow(random.below(g.size()));
     split.improve();
     const double cost = split.cost();
-    if (best.part.empty() || cost < best.cost) best = {split.take(), cost};
+    const std::int64_t rows = split.separator_weight();
+    if (best.part.empty() || cost < best.cost) best = {split.take(), cost, rows};
   }
   return best;
 }
 
 // Steps 1 to 3 for a graph and, through recursion, all coarser ones. Luck decides much of the result, because the
 // first few choices on the coarse graphs cannot be undone later. So once the graph is small enough for it to be
-// cheap, the rest may be repeated, and the best separator goes on to the finer graphs.
+// cheap, the rest may be repeated, and the best separator goes on to the finer graphs. The part is empty if the
+// separator is too large to beat squares_to_beat.
 Scored split_scales(const Graph& g, const std::vector<Index>& edge_weight, Index heaviest, bool repeat,
-                    Random& random) {
+                    double squares_to_beat, Random& random) {
   if (g.size() <= kCoarsest) return split_coarsest(g, random);
   if (repeat && g.size() <= kTriedSize) {
     // A separator of s rows costs about s³ operations in the factorization, another search an amount proportional
     // to the graph. So this repeats the searches near the root, and more of them if a vertex stands for many rows.
-    Scored best = split_scales(g, edge_weight, heaviest, false, random);
+    Scored best = split_scales(g, edge_weight, heaviest, false, kNoLimit, random);
+    const double rows_per_vertex =
+        edge_weight.empty() ? 1.0 : static_cast<double>(total_weight(g)) / static_cast<double>(g.size());
+    if (is_hopeless(best.rows, rows_per_vertex, squares_to_beat)) return {};
     for (int attempt = 1; attempt < kTries; ++attempt) {
       if (best.cost * best.cost * best.cost < kWorthTrying * static_cast<double>(g.entries())) break;
-      Scored next = split_scales(g, edge_weight, heaviest, false, random);
+      Scored next = split_scales(g, edge_weight, heaviest, false, kNoLimit, random);
       if (next.cost < best.cost) best = std::move(next);
     }
     return best;
@@ -460,23 +493,26 @@ Scored split_scales(const Graph& g, const std::vector<Index>& edge_weight, Index
   std::vector<Part> part(static_cast<std::size_t>(g.size()));
   {
     const WeightedGraph smaller = contract(g, edge_weight, groups);
-    const Scored coarse = split_scales(smaller.graph, smaller.edge_weight, heaviest, repeat, random);
+    const Scored coarse = split_scales(smaller.graph, smaller.edge_weight, heaviest, repeat, squares_to_beat, random);
+    if (coarse.part.empty()) return {};
     for (Index v = 0; v < g.size(); ++v) part[v] = coarse.part[groups.of[v]];
   }
   Split split(g, std::move(part));
   split.improve();
   const double cost = split.cost();
-  return {split.take(), cost};
+  const std::int64_t rows = split.separator_weight();
+  if (edge_weight.empty() && is_hopeless(rows, 1.0, squares_to_beat)) return {};
+  return {split.take(), cost, rows};
 }
 
 }  // namespace
 
-std::vector<Part> find_separator(const Graph& graph) {
+std::vector<Part> find_separator(const Graph& graph, double squares_to_beat) {
   if (graph.size() == 0) return {};
   // A vertex heavier than this could not be in either half of an even split.
   const Index heaviest = static_cast<Index>(std::max<std::int64_t>(1, 3 * total_weight(graph) / (2 * kCoarsest)));
   Random random;
-  return split_scales(graph, {}, heaviest, true, random).part;
+  return split_scales(graph, {}, heaviest, true, squares_to_beat, random).part;
 }
 
 namespace {
@@ -514,8 +550,10 @@ Piece extract(const Piece& whole, const std::vector<Part>& part, Part side, std:
 // What all pieces share.
 struct Whole {
   const Graph& graph;
+  double squares_to_beat;
   std::vector<char> separates;    // whether a vertex is in a separator. Written before the halves of it start
   std::atomic<bool> out_of_memory;
+  bool hopeless;                  // the first separator is too large
 };
 
 // Minimum degree on a piece together with its halo, the vertices of the separators around it.
@@ -568,8 +606,14 @@ void order_piece(const Piece& piece, const Whole& whole, Index* order) {
 // Writes the order of the piece to order[0 .. its size - 1]. A task for one half, the other goes on here.
 void dissect(Piece piece, Whole& whole, Index* order, int depth) {
   const Index n = piece.graph.size();
-  if (depth == kMaxDepth || total_weight(piece.graph) <= kLeafRows) return order_piece(piece, whole, order);
-  const std::vector<Part> part = find_separator(piece.graph);
+  if (depth == kMaxDepth || piece.graph.entries() == 0 || total_weight(piece.graph) <= kLeafRows) {
+    return order_piece(piece, whole, order);
+  }
+  const std::vector<Part> part = find_separator(piece.graph, depth == 0 ? whole.squares_to_beat : kNoLimit);
+  if (part.empty()) {
+    whole.hopeless = true;
+    return;
+  }
   Index count[3] = {0, 0, 0};
   for (const Part p : part) ++count[p];
   if (count[kLeft] == 0 || count[kRight] == 0 || count[kSeparator] > n / 4) {
@@ -604,8 +648,8 @@ void dissect(Piece piece, Whole& whole, Index* order, int depth) {
 
 }  // namespace
 
-std::vector<Index> nested_dissection_order(const Graph& graph, int threads) {
-  Whole whole{graph, std::vector<char>(static_cast<std::size_t>(graph.size()), 0), {false}};
+std::vector<Index> nested_dissection_order(const Graph& graph, int threads, double squares_to_beat) {
+  Whole whole{graph, squares_to_beat, std::vector<char>(static_cast<std::size_t>(graph.size()), 0), {false}, false};
   Piece all;
   all.graph = graph;
   all.vertex.resize(static_cast<std::size_t>(graph.size()));
@@ -619,6 +663,7 @@ std::vector<Index> nested_dissection_order(const Graph& graph, int threads) {
     whole.out_of_memory.store(true);
   }
   if (whole.out_of_memory) throw std::bad_alloc();
+  if (whole.hopeless) order.clear();
   return order;
 }
 
