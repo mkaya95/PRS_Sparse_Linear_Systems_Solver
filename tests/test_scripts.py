@@ -1,4 +1,5 @@
 """Tests for the benchmark scripts. Usage: test_scripts.py BUILD_DIR"""
+import contextlib
 import csv
 import hashlib
 import http.server
@@ -22,6 +23,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import compare  # noqa: E402
 import comparison_table  # noqa: E402
 import download_matrices  # noqa: E402
+import make_graphs  # noqa: E402
 import run_bench as run_bench_script  # noqa: E402
 import summarize  # noqa: E402
 import sweep_sell  # noqa: E402
@@ -653,6 +655,32 @@ class Stream(unittest.TestCase):
                 rates = {r["kernel"]: float(r["best_gb_per_s"]) for r in csv.DictReader(f)}
         self.assertEqual(set(rates), {"read", "copy", "scale", "add", "triad"})
         self.assertGreater(rates["read"], 0.0)
+
+
+class MadeGraphs(unittest.TestCase):
+    def test_the_files_are_symmetric_matrices_with_a_dominant_diagonal_and_always_the_same(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            first, second = pathlib.Path(d, "a"), pathlib.Path(d, "b")
+            make_graphs.main(first)
+            make_graphs.main(second)
+            for name, edges in (("slucajni_graf", 24000), ("mreza_cvorista", None)):
+                text = (first / f"{name}.mtx").read_text()
+                self.assertEqual(text, (second / f"{name}.mtx").read_text())
+                banner, sizes, *entries = text.splitlines()
+                self.assertEqual(banner, "%%MatrixMarket matrix coordinate real symmetric")
+                rows, columns, count = map(int, sizes.split())
+                self.assertEqual((rows, count), (columns, len(entries)))
+                if edges:
+                    self.assertEqual(count, rows + edges)
+                excess = [0] * (rows + 1)  # the diagonal minus the sizes of the other entries in the row
+                seen = set()
+                for row, column, value in (map(int, line.split()) for line in entries):
+                    self.assertGreaterEqual(row, column)
+                    seen.add((row, column))
+                    for v in {row, column}:
+                        excess[v] += value
+                self.assertEqual(len(seen), count)
+                self.assertEqual(excess[1:], [1] * rows)
 
 
 class DownloadFallback(unittest.TestCase):
