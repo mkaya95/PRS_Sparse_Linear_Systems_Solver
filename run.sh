@@ -162,9 +162,11 @@ check() {
     done
   fi
   [ -e "${files[0]:-}" ] || stop "Nema matrice ${name:-pegase_*} u folderu $data"
+  # Ista memorija za sve solvere, kao u scripts/compare.py.
+  local memory="glibc.malloc.hugetlb=1:glibc.malloc.trim_threshold=4000000000:glibc.malloc.mmap_threshold=2000000000"
   for file in "${files[@]}"; do
     echo
-    "$build/release/check_against_eigen" "$file" "$threads"
+    GLIBC_TUNABLES="${GLIBC_TUNABLES:-$memory}" "$build/release/check_against_eigen" "$file" "$threads"
   done
 }
 
