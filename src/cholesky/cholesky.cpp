@@ -21,8 +21,10 @@ constexpr double kBlocksPayOff = 40.0;
 
 // Nested dissection takes as long as this many multiply-adds per entry of the graph. Measured: both grow with the
 // clock rate, so the ratio changes little from one processor to another. It is tried if the factorization takes
-// at least twice that.
+// at least twice that. On a small graph it saves a smaller share of the work, so there the factorization must take
+// five times as long.
 constexpr double kDissectionCost = 2e4;
+constexpr Index kSmallGraph = 50000;
 
 // Entries from which on the analysis uses threads. Below, all the steps that could be shared take about a
 // millisecond together, and waking the threads up costs as much.
@@ -35,8 +37,9 @@ cholesky::Elimination best_elimination(const cholesky::Graph& graph, bool is_com
   if (ordering != OrderingKind::NestedDissection) {
     best = eliminate(graph, amd_order(graph));
     const double work = is_complex ? 4.0 * best.squares : best.squares;
+    const double times = graph.size() < kSmallGraph ? 5.0 : 2.0;
     if (ordering == OrderingKind::MinimumDegree ||
-        work < 2.0 * kDissectionCost * static_cast<double>(graph.entries())) {
+        work < times * kDissectionCost * static_cast<double>(graph.entries())) {
       ordering = OrderingKind::MinimumDegree;
       return best;
     }
