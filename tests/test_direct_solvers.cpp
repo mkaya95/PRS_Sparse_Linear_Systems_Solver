@@ -25,9 +25,16 @@ Solvers<Scalar> direct_solvers() {
                          {"ours-cholesky", [](const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
                             return our_cholesky(a, b, x);
                           }}};
-  if (cholmod_available()) all.push_back({"eigen-cholmod", eigen_cholmod<Scalar>});
+  if (cholmod_available()) {
+    for (const CholmodOrdering ordering : {CholmodOrdering::Default, CholmodOrdering::MinimumDegree}) {
+      all.push_back({"eigen-cholmod", [ordering](const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+                       return eigen_cholmod(a, b, x, ordering);
+                     }});
+    }
+  }
   if (pardiso_available()) {
-    for (const PardisoOrdering ordering : {PardisoOrdering::NestedDissection, PardisoOrdering::MinimumDegree}) {
+    for (const PardisoOrdering ordering : {PardisoOrdering::NestedDissection, PardisoOrdering::MinimumDegree,
+                                           PardisoOrdering::ParallelNestedDissection}) {
       all.push_back({"eigen-pardiso", [ordering](const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
                        return eigen_pardiso(a, b, x, ordering);
                      }});

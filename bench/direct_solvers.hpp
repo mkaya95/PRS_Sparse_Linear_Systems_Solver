@@ -1,8 +1,9 @@
 // The solvers the comparison with Eigen runs (apps/bench_direct.cpp), behind one signature: the direct ones,
 // and one conjugate gradient of each side for reference.
 //
-// Every solver starts from the same LowerCsc matrix. Copying it into a solver's own format is part of that
-// solver's analysis time. Parallel solvers use max_threads() threads (ssolve/threads.hpp).
+// All get the same matrix. A direct solver finds it in its own format: ours as LowerCsc, Eigen's as an
+// Eigen::SparseMatrix, made before the time starts, because who uses Eigen already has one. Parallel solvers use
+// max_threads() threads (ssolve/threads.hpp).
 #pragma once
 
 #include <cstdint>
@@ -16,7 +17,7 @@ namespace ssolve_bench {
 struct DirectRun {
   std::string status = "ok";  // ok, not_positive_definite, not_converged, skipped or failed
   std::string reason;         // why it is not ok
-  double analyze_s = 0.0;     // format conversion, fill-reducing ordering and symbolic factorization
+  double analyze_s = 0.0;     // fill-reducing ordering and symbolic factorization
   double factor_s = 0.0;
   double solve_s = 0.0;
   std::int64_t nnz_l = 0;     // entries of the factor, 0 if the solver does not say
@@ -34,9 +35,10 @@ DirectRun eigen_ldlt(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar*
 // Eigen::PardisoLLT: Eigen's interface to PARDISO in Intel MKL. Needs a build with SSOLVE_MKL_DIR.
 bool pardiso_available();
 std::string mkl_version();  // empty without MKL
-// Nested dissection (METIS) is what Eigen asks for. Minimum degree has a cheaper analysis, which makes PARDISO
-// up to twice as fast on small matrices, so the comparison must not rest on Eigen's default alone.
-enum class PardisoOrdering { NestedDissection, MinimumDegree };
+// Nested dissection (METIS) on one thread is what Eigen asks for. Minimum degree has a cheaper analysis, which makes
+// PARDISO up to twice as fast on small matrices, and MKL's parallel nested dissection saves up to a quarter of the
+// whole solve on large ones. So the comparison must not rest on Eigen's default alone.
+enum class PardisoOrdering { NestedDissection, MinimumDegree, ParallelNestedDissection };
 template <class Scalar>
 DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x,
                         PardisoOrdering ordering = PardisoOrdering::NestedDissection);
@@ -44,15 +46,20 @@ DirectRun eigen_pardiso(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scal
 template <class Scalar>
 std::int64_t pardiso_peak_bytes(const ssolve::LowerCsc<Scalar>& a, PardisoOrdering ordering);
 
-// Eigen::CholmodSupernodalLLT: Eigen's interface to CHOLMOD of SuiteSparse, which works on dense blocks as our
-// solver does. Its parallelism is that of its BLAS. Needs a build with SSOLVE_CHOLMOD_DIR.
+// Eigen::CholmodDecomposition: Eigen's interface to CHOLMOD of SuiteSparse. As our solver does, CHOLMOD chooses
+// between a simple factorization and one on dense blocks, which is the faster one only if the factor fills in.
+// Eigen::CholmodSupernodalLLT always takes the blocks, and takes twice as long on the smallest matrices. Its
+// parallelism is that of its BLAS. Needs a build with SSOLVE_CHOLMOD_DIR.
 bool cholmod_available();
 std::string cholmod_version();  // empty without CHOLMOD
+// By default CHOLMOD also tries METIS when minimum degree fills in a lot, which can cost more time than it saves.
+enum class CholmodOrdering { Default, MinimumDegree };
 template <class Scalar>
-DirectRun eigen_cholmod(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+DirectRun eigen_cholmod(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x,
+                        CholmodOrdering ordering = CholmodOrdering::Default);
 // The memory its analysis says the factorization needs. 0 without CHOLMOD.
 template <class Scalar>
-std::int64_t cholmod_peak_bytes(const ssolve::LowerCsc<Scalar>& a);
+std::int64_t cholmod_peak_bytes(const ssolve::LowerCsc<Scalar>& a, CholmodOrdering ordering);
 
 // Our Cholesky (ssolve/cholesky.hpp): parallel if more than one thread is set.
 template <class Scalar>

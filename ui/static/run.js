@@ -87,7 +87,7 @@
       (name) => name === (added || (first && first.name)));
     const threads = checks("Niti", options.threads.map((t) => [String(t), String(t)]),
       (t) => t === "1" || Number(t) === Math.min(4, options.cores));
-    const solvers = checks("Solveri", options.solvers.map((s) => [s, P08.data.labels[s]]), (s) => s !== "eigen-pardiso-md");
+    const solvers = checks("Solveri", options.solvers.map((s) => [s, P08.data.labels[s]]), (s) => !/-(md|pnd)$/.test(s));
     const repeat = h("input", { type: "number", min: 2, max: 50, value: 4, style: { width: "5em" } });
     const name = h("input", { type: "text", value: options.machine, style: { width: "13em" } });
     const start = h("button", { class: "btn main", type: "button", onclick: async () => {

@@ -17,19 +17,39 @@ namespace ssolve_bench {
 
 namespace {
 
-// Eigen's class, with the sizes CHOLMOD's analysis found.
+// Eigen's class, with what else its factor says.
 template <class Scalar>
-class Supernodal : public Eigen::CholmodSupernodalLLT<EigenSparse<Scalar>, Eigen::Lower> {
+class Solver : public Eigen::CholmodDecomposition<EigenSparse<Scalar>, Eigen::Lower> {
  public:
-  // CHOLMOD prints an error for a matrix that is not positive definite. The status says it already.
-  Supernodal() { this->cholmod().print = 0; }
+  explicit Solver(CholmodOrdering ordering) {
+    cholmod_common& options = this->cholmod();
+    options.print = 0;  // an error for a matrix that is not positive definite. The status says it already
+    if (ordering == CholmodOrdering::MinimumDegree) {
+      options.nmethods = 1;
+      options.method[0].ordering = CHOLMOD_AMD;
+    }
+  }
 
-  // The blocks of L, the largest update matrix, and the list of rows.
-  std::int64_t peak_bytes() const {
+  bool analyzed() const { return this->m_cholmodFactor != nullptr; }
+
+  // With dense blocks: those of L, the largest update matrix, and the list of rows. Otherwise the entries of L.
+  std::int64_t peak_bytes() {
     const cholmod_factor& factor = *this->m_cholmodFactor;
+    if (factor.is_super == 0) return static_cast<std::int64_t>(this->cholmod().lnz * (sizeof(Scalar) + sizeof(int)));
     return static_cast<std::int64_t>((factor.xsize + factor.maxcsize) * sizeof(Scalar) + factor.ssize * sizeof(int));
   }
-  bool analyzed() const { return this->m_cholmodFactor != nullptr; }
+
+  // Without dense blocks CHOLMOD computes L·D·Lᴴ, which also exists for some indefinite matrices.
+  bool is_positive() const {
+    const cholmod_factor& factor = *this->m_cholmodFactor;
+    if (factor.is_super != 0 || factor.is_ll != 0) return true;
+    const int* const start = static_cast<const int*>(factor.p);
+    const Scalar* const value = static_cast<const Scalar*>(factor.x);
+    for (std::size_t j = 0; j < factor.n; ++j) {
+      if (!(Eigen::numext::real(value[start[j]]) > 0.0)) return false;
+    }
+    return true;
+  }
 };
 
 }  // namespace
@@ -42,14 +62,14 @@ std::string cholmod_version() {
 }
 
 template <class Scalar>
-DirectRun eigen_cholmod(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+DirectRun eigen_cholmod(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x, CholmodOrdering ordering) {
   using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
   use_mkl_threads();
   Eigen::setNbThreads(max_threads());
   DirectRun run;
-  const double start = wall_seconds();
   const EigenSparse<Scalar> matrix = to_eigen(a);
-  Supernodal<Scalar> solver;
+  const double start = wall_seconds();
+  Solver<Scalar> solver(ordering);
   solver.analyzePattern(matrix);
   const double analyzed = wall_seconds();
   run.analyze_s = analyzed - start;
@@ -68,9 +88,9 @@ DirectRun eigen_cholmod(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
     run.reason = "CHOLMOD ran out of memory";
     return run;
   }
-  if (solver.info() != Eigen::Success) {
+  if (solver.info() != Eigen::Success || !solver.is_positive()) {
     run.status = "not_positive_definite";
-    run.reason = "Eigen::CholmodSupernodalLLT reports a numerical issue";
+    run.reason = "Eigen::CholmodDecomposition reports a numerical issue";
     return run;
   }
   Eigen::Map<Vector>(x, a.n) = solver.solve(Eigen::Map<const Vector>(b, a.n));
@@ -79,10 +99,10 @@ DirectRun eigen_cholmod(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
 }
 
 template <class Scalar>
-std::int64_t cholmod_peak_bytes(const LowerCsc<Scalar>& a) {
+std::int64_t cholmod_peak_bytes(const LowerCsc<Scalar>& a, CholmodOrdering ordering) {
   use_mkl_threads();
   const EigenSparse<Scalar> matrix = to_eigen(a);
-  Supernodal<Scalar> solver;
+  Solver<Scalar> solver(ordering);
   solver.analyzePattern(matrix);
   return solver.analyzed() ? solver.peak_bytes() : 0;
 }
@@ -93,7 +113,7 @@ bool cholmod_available() { return false; }
 std::string cholmod_version() { return ""; }
 
 template <class Scalar>
-DirectRun eigen_cholmod(const LowerCsc<Scalar>&, const Scalar*, Scalar*) {
+DirectRun eigen_cholmod(const LowerCsc<Scalar>&, const Scalar*, Scalar*, CholmodOrdering) {
   DirectRun run;
   run.status = "skipped";
   run.reason = "this build has no CHOLMOD; configure with -DSSOLVE_CHOLMOD_DIR=<folder with include and lib>";
@@ -101,15 +121,15 @@ DirectRun eigen_cholmod(const LowerCsc<Scalar>&, const Scalar*, Scalar*) {
 }
 
 template <class Scalar>
-std::int64_t cholmod_peak_bytes(const LowerCsc<Scalar>&) {
+std::int64_t cholmod_peak_bytes(const LowerCsc<Scalar>&, CholmodOrdering) {
   return 0;
 }
 
 #endif
 
-template std::int64_t cholmod_peak_bytes(const LowerCsc<double>&);
-template std::int64_t cholmod_peak_bytes(const LowerCsc<Complex>&);
-template DirectRun eigen_cholmod(const LowerCsc<double>&, const double*, double*);
-template DirectRun eigen_cholmod(const LowerCsc<Complex>&, const Complex*, Complex*);
+template std::int64_t cholmod_peak_bytes(const LowerCsc<double>&, CholmodOrdering);
+template std::int64_t cholmod_peak_bytes(const LowerCsc<Complex>&, CholmodOrdering);
+template DirectRun eigen_cholmod(const LowerCsc<double>&, const double*, double*, CholmodOrdering);
+template DirectRun eigen_cholmod(const LowerCsc<Complex>&, const Complex*, Complex*, CholmodOrdering);
 
 }  // namespace ssolve_bench

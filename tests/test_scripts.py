@@ -618,6 +618,27 @@ class BenchKernels(unittest.TestCase):
             self.assertIn("1.500", line)
 
 
+class CheckAgainstEigen(unittest.TestCase):
+    def check(self, *arguments):
+        return subprocess.run([os.path.join(BUILD_DIR, "check_against_eigen"), *arguments],
+                              capture_output=True, text=True)
+
+    def test_every_solver_reports_a_time_and_a_small_residual(self):
+        done = self.check("poisson2d:30", "2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        rows = [line.split() for line in done.stdout.splitlines() if " ms " in line]
+        self.assertIn("ssolve::Cholesky", [row[0] for row in rows])
+        self.assertIn("Eigen::SimplicialLLT", [row[0] for row in rows])
+        for row in rows:
+            self.assertGreater(float(row[-3]), 0.0)
+            self.assertLess(float(row[-1]), 1e-12)
+
+    def test_a_missing_matrix_is_an_error(self):
+        done = self.check("nema.mtx")
+        self.assertEqual(done.returncode, 1)
+        self.assertNotEqual(done.stderr, "")
+
+
 class Stream(unittest.TestCase):
     def test_it_reports_a_read_only_kernel(self):
         with tempfile.TemporaryDirectory() as d:
