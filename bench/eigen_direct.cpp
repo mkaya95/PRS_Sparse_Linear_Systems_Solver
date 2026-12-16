@@ -18,8 +18,8 @@ DirectRun run_simplicial(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x, 
   using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
   Eigen::setNbThreads(1);
   DirectRun run;
-  const double start = wall_seconds();
   const EigenSparse<Scalar> matrix = to_eigen(a);
+  const double start = wall_seconds();
   Solver solver;
   solver.analyzePattern(matrix);
   const double analyzed = wall_seconds();

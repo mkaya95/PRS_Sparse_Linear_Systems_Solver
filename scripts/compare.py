@@ -2,16 +2,17 @@
 """Compares our Cholesky with Eigen on every matrix in a folder, sequentially and in parallel.
 
   Eigen, one thread      every sparse Cholesky it offers here: its own SimplicialLLT and SimplicialLDLT, and
-                         through its interfaces, if the build has them, CHOLMOD (CholmodSupernodalLLT) and
-                         Intel MKL (PardisoLLT, with the ordering Eigen asks for and with minimum degree)
-  Eigen, more threads    the libraries. Its own two have no parallel version
+                         through its interfaces, if the build has them, CHOLMOD (CholmodDecomposition) and
+                         Intel MKL (PardisoLLT), both with their own ordering and with minimum degree
+  Eigen, more threads    the libraries, MKL also with its parallel ordering. Eigen's own two have no parallel
+                         version
   ours                   the same solver with 1, 2, 4, ... threads up to the physical cores
   --cg                   also one conjugate gradient of each side
 
 How it measures:
   - Every combination runs in its own process, so a crash or a solver's memory cannot affect another.
   - All get the same matrix, right-hand side, number type and compiler flags. Time is split into analysis,
-    factorization and solve. Copying the matrix into a solver's own format counts as analysis.
+    factorization and solve. Each solver finds the matrix in its own format, so no time goes into copying it.
   - The repeats are split into two passes over the solvers, the second in reverse order. A machine that slows
     down during the run shows as a difference between the passes, and the table marks it.
   - Threads are bound to cores, one per physical core as long as there are enough.
@@ -39,10 +40,11 @@ import comparison_table  # noqa: E402
 import run_bench  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DIRECT_SOLVERS = ["eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-pardiso", "eigen-pardiso-md",
-                  "ours-cholesky"]
+DIRECT_SOLVERS = ["eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-cholmod-md", "eigen-pardiso",
+                  "eigen-pardiso-md", "eigen-pardiso-pnd", "ours-cholesky"]
 CG_SOLVERS = ["eigen-cg", "ours-cg"]
 ONE_THREAD_ONLY = {"eigen-simplicial", "eigen-ldlt"}
+MORE_THREADS_ONLY = {"eigen-pardiso-pnd"}  # with one thread it does what eigen-pardiso does
 PASSES = 2
 LONG_RUN_S = 60  # a solve longer than this is repeated LONG_REPEATS times instead of --repeat
 LONG_REPEATS = 3
@@ -50,7 +52,8 @@ LONG_REPEATS = 3
 # at most 10% low. It also stands for Eigen's own two, which use the same kind of ordering and took less than
 # ours everywhere. The libraries order in their own way, so they are asked themselves.
 MEMORY_MARGIN = 1.2
-LIBRARIES = {"eigen-pardiso": "mkl_version", "eigen-pardiso-md": "mkl_version", "eigen-cholmod": "cholmod_version"}
+LIBRARIES = {"eigen-pardiso": "mkl_version", "eigen-pardiso-md": "mkl_version", "eigen-pardiso-pnd": "mkl_version",
+             "eigen-cholmod": "cholmod_version", "eigen-cholmod-md": "cholmod_version"}
 
 
 def read_text(path):
@@ -274,7 +277,7 @@ def main():
 
         for matrix, spec in matrices.items():
             jobs = [(solver, count) for solver in args.solvers for count in threads
-                    if count == 1 or solver not in ONE_THREAD_ONLY]
+                    if solver not in (MORE_THREADS_ONLY if count == 1 else ONE_THREAD_ONLY)]
             problem, plan = None, {}
             if spec is None:
                 problem, status = f"nema je u {args.data_dir}", "skipped"

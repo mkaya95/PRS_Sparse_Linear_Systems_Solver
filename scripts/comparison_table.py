@@ -24,14 +24,17 @@ SOLVER_LABELS = {
     "eigen-simplicial": "Eigen SimplicialLLT",
     "eigen-ldlt": "Eigen SimplicialLDLT",
     "eigen-cholmod": "Eigen Cholmod",
+    "eigen-cholmod-md": "Eigen Cholmod, min. st.",
     "eigen-pardiso": "Eigen Pardiso (MKL)",
     "eigen-pardiso-md": "Eigen Pardiso, min. st.",
+    "eigen-pardiso-pnd": "Eigen Pardiso, par. ND",
     "ours-cholesky": "naš Cholesky",
     "eigen-cg": "Eigen CG",
     "ours-cg": "naš CG",
 }
 # Eigen's direct solvers. Our solver is compared with whichever of them is the fastest on each matrix.
-EIGEN_DIRECT = ("eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-pardiso", "eigen-pardiso-md")
+EIGEN_DIRECT = ("eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-cholmod-md", "eigen-pardiso",
+                "eigen-pardiso-md", "eigen-pardiso-pnd")
 STATUS_LABELS = {
     "ok": "",
     "not_positive_definite": "nije pozitivno definitna",

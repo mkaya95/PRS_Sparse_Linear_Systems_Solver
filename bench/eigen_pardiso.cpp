@@ -26,16 +26,27 @@ std::string mkl_version() {
          std::to_string(version.UpdateVersion);
 }
 
+namespace {
+
+// iparm(2) of PARDISO. Eigen sets it to 2.
+template <class Solver>
+void choose_ordering(Solver& solver, PardisoOrdering ordering) {
+  if (ordering == PardisoOrdering::MinimumDegree) solver.pardisoParameterArray()[1] = 0;
+  if (ordering == PardisoOrdering::ParallelNestedDissection) solver.pardisoParameterArray()[1] = 3;
+}
+
+}  // namespace
+
 template <class Scalar>
 DirectRun eigen_pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x, PardisoOrdering ordering) {
   using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
   use_mkl_threads();
   Eigen::setNbThreads(max_threads());
   DirectRun run;
-  const double start = wall_seconds();
   const EigenSparse<Scalar> matrix = to_eigen(a);
+  const double start = wall_seconds();
   Eigen::PardisoLLT<EigenSparse<Scalar>, Eigen::Lower> solver;
-  if (ordering == PardisoOrdering::MinimumDegree) solver.pardisoParameterArray()[1] = 0;
+  choose_ordering(solver, ordering);
   solver.analyzePattern(matrix);
   const double analyzed = wall_seconds();
   run.analyze_s = analyzed - start;
@@ -64,7 +75,7 @@ std::int64_t pardiso_peak_bytes(const LowerCsc<Scalar>& a, PardisoOrdering order
   use_mkl_threads();
   const EigenSparse<Scalar> matrix = to_eigen(a);
   Eigen::PardisoLLT<EigenSparse<Scalar>, Eigen::Lower> solver;
-  if (ordering == PardisoOrdering::MinimumDegree) solver.pardisoParameterArray()[1] = 0;
+  choose_ordering(solver, ordering);
   solver.analyzePattern(matrix);
   if (solver.info() != Eigen::Success) return 0;
   // In KB: the peak of the analysis, what stays after it, and what the factorization and solve add.

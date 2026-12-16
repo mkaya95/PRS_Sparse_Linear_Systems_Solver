@@ -5,8 +5,8 @@
 //                     [--scalar auto|complex] [--long-run SECONDS --long-repeat 2]
 //        bench_direct --matrix SPEC --plan 1   prints the size of the problem as "name=value" lines: what our
 //                                              analysis says about the factor, without computing it.
-//                                              With --solver eigen-pardiso[-md] or eigen-cholmod, only the
-//                                              memory that library asks for
+//                                              With --solver eigen-pardiso[-md|-pnd] or eigen-cholmod[-md],
+//                                              only the memory that library asks for
 //        bench_direct --describe 1             prints the machine and build the same way
 //
 // SPEC is a generated spec such as poisson2d:100, a Matrix Market file, or a headerless "row col re [im]"
@@ -56,6 +56,11 @@ DirectRun pardiso(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   return eigen_pardiso(a, b, x, ordering);
 }
 
+template <class Scalar, CholmodOrdering ordering>
+DirectRun cholmod(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return eigen_cholmod(a, b, x, ordering);
+}
+
 template <class Scalar>
 Solver<Scalar> find_direct_solver(const std::string& name) {
   const std::map<std::string, Solver<Scalar>> solvers = {
@@ -63,7 +68,9 @@ Solver<Scalar> find_direct_solver(const std::string& name) {
       {"eigen-ldlt", eigen_ldlt<Scalar>},
       {"eigen-pardiso", pardiso<Scalar, PardisoOrdering::NestedDissection>},
       {"eigen-pardiso-md", pardiso<Scalar, PardisoOrdering::MinimumDegree>},
-      {"eigen-cholmod", eigen_cholmod<Scalar>},
+      {"eigen-pardiso-pnd", pardiso<Scalar, PardisoOrdering::ParallelNestedDissection>},
+      {"eigen-cholmod", cholmod<Scalar, CholmodOrdering::Default>},
+      {"eigen-cholmod-md", cholmod<Scalar, CholmodOrdering::MinimumDegree>},
       {"ours-cholesky", ours<Scalar, FactorKind::Auto>},
       {"ours-cholesky-simple", ours<Scalar, FactorKind::Simple>},
       {"ours-cholesky-multifrontal", ours<Scalar, FactorKind::Multifrontal>},
@@ -136,12 +143,16 @@ template <class Scalar>
 void plan(const LowerCsc<Scalar>& a, const std::string& solver_name) {
   if (solver_name.rfind("eigen-pardiso", 0) == 0) {
     const PardisoOrdering ordering =
-        solver_name == "eigen-pardiso" ? PardisoOrdering::NestedDissection : PardisoOrdering::MinimumDegree;
+        solver_name == "eigen-pardiso-md"    ? PardisoOrdering::MinimumDegree
+        : solver_name == "eigen-pardiso-pnd" ? PardisoOrdering::ParallelNestedDissection
+                                             : PardisoOrdering::NestedDissection;
     std::printf("peak_bytes=%lld\n", static_cast<long long>(pardiso_peak_bytes(a, ordering)));
     return;
   }
-  if (solver_name == "eigen-cholmod") {
-    std::printf("peak_bytes=%lld\n", static_cast<long long>(cholmod_peak_bytes(a)));
+  if (solver_name.rfind("eigen-cholmod", 0) == 0) {
+    const CholmodOrdering ordering =
+        solver_name == "eigen-cholmod" ? CholmodOrdering::Default : CholmodOrdering::MinimumDegree;
+    std::printf("peak_bytes=%lld\n", static_cast<long long>(cholmod_peak_bytes(a, ordering)));
     return;
   }
   Cholesky<Scalar> solver;

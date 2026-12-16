@@ -8,6 +8,8 @@
 #   ./run.sh test             build sa provjerama memorije i svi testovi
 #   ./run.sh bench --quick    poređenje sa Eigenom na profesorovim matricama, oko 1 min
 #   ./run.sh bench            poređenje na svim matricama iz foldera data/
+#   ./run.sh provjera [IME [NITI]]   isto poređenje u jednom kratkom programu (apps/check_against_eigen.cpp), bez
+#                             ostatka našeg koda za mjerenje. Bez imena ide kroz profesorove matrice
 #   ./run.sh rezultati        ponovo ispisuje sačuvane tabele
 #   ./run.sh prikaz           slike matrica i snimak rada niti za stranicu (bench ih ne pravi)
 #   ./run.sh ui               prikaz rezultata u browseru
@@ -147,6 +149,25 @@ bench() {
   python3 scripts/compare.py --build "$build/release" --data-dir "$data" "$@"
 }
 
+# check [IME [NITI]]
+check() {
+  local name="${1:-}" threads="${2:-1}" file
+  build_release
+  local files=()
+  if [ -z "$name" ]; then
+    files=("$data"/pegase_*)
+  else
+    for file in "$name" "$data/$name" "$data/$name.mtx" "$data/$name.txt" "$data/${name}_complex.txt"; do
+      if [ -f "$file" ]; then files=("$file") && break; fi
+    done
+  fi
+  [ -e "${files[0]:-}" ] || stop "Nema matrice ${name:-pegase_*} u folderu $data"
+  for file in "${files[@]}"; do
+    echo
+    "$build/release/check_against_eigen" "$file" "$threads"
+  done
+}
+
 views() {
   build_release
   python3 scripts/make_views.py --build "$build/release" --data-dir "$data" "$@"
@@ -169,6 +190,7 @@ case "$command" in
   setup) setup "$@" ;;
   test) run_tests ;;
   bench) bench "$@" ;;
+  provjera) check "$@" ;;
   prikaz) views "$@" ;;
   rezultati) results ;;
   ui) exec python3 ui/server.py "$@" ;;
