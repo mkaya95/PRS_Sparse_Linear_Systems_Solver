@@ -179,6 +179,9 @@ target_link_libraries(solve PRIVATE ssolve)
 add_executable(cholesky_view apps/cholesky_view.cpp)
 target_include_directories(cholesky_view PRIVATE src/cholesky)
 target_link_libraries(cholesky_view PRIVATE ssolve)
+# The flat that the page heats with our solver.
+add_executable(heat apps/heat.cpp)
+target_link_libraries(heat PRIVATE ssolve)
 
 # One executable per method, each with its own main, so VTune can profile one method at a time
 # (apps/methods/method_main.hpp). They land in <build>/methods.
@@ -236,6 +239,8 @@ ssolve_test(test_cholesky_symbolic)
 ssolve_test(test_dense_kernels)
 ssolve_test(test_cholesky)
 ssolve_test(test_cholesky_omp)
+ssolve_test(test_heat)
+target_include_directories(test_heat PRIVATE apps)
 
 add_executable(test_solvers tests/test_solvers.cpp)
 target_include_directories(test_solvers PRIVATE tests)

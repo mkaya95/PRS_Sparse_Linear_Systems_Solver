@@ -1,5 +1,7 @@
 """Tests for the browser page: its data, the pictures of a matrix, jobs and the server. Usage: test_ui.py BUILD_DIR"""
+import base64
 import csv
+import gzip
 import http.client
 import io
 import json
@@ -20,7 +22,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import comparison_table  # noqa: E402
 import data  # noqa: E402
+import heat  # noqa: E402
 import jobs  # noqa: E402
+import record_heat  # noqa: E402
 import runs  # noqa: E402
 import server  # noqa: E402
 
@@ -334,7 +338,7 @@ class Server(InFolder):
 
     def test_other_pages_cannot_use_it(self):
         self.assertEqual(self.request("GET", "/api/data", headers={"Host": "zla.example"})[0], 403)
-        for path in ("/api/run", "/api/stop", "/api/upload?name=a.mtx"):
+        for path in ("/api/run", "/api/stop", "/api/heat", "/api/upload?name=a.mtx"):
             with self.subTest(path=path):
                 self.assertEqual(self.request("POST", path, "{}")[0], 403)
         self.assertEqual(self.request("POST", "/api/stop", "{}", {"X-P08": "1"})[0], 200)
@@ -345,6 +349,59 @@ class Server(InFolder):
                 status, answer, _ = self.request("POST", "/api/run", body, {"X-P08": "1"})
                 self.assertEqual(status, 400)
                 self.assertTrue(json.loads(answer)["error"])
+
+    def test_the_flat_is_heated_over_the_server(self):
+        def ask(request):
+            status, body, _ = self.request("POST", "/api/heat", json.dumps(request), {"X-P08": "1"})
+            return status, body
+
+        plan = "." * 8 + ".wwwwww." + ".waaaaw." * 4 + ".wwwwww." + "." * 8
+        self.addCleanup(server.FLAT.close)
+        with mock.patch.object(server.FLAT, "program", pathlib.Path(BUILD_DIR) / "heat"):
+            status, body = ask({"do": "plan", "nx": 8, "ny": 8, "cell": 0.5, "wall": 0.45, "plan": plan})
+            self.assertEqual((status, json.loads(body)["unknowns"]), (200, 64))
+            self.assertEqual(ask({"do": "reset", "celsius": 10})[0], 200)
+            heater = {"x": 1.0, "y": 1.0, "width": 0.5, "height": 1.0, "watts": 500}
+            status, body = ask({"do": "step", "steps": 5, "outside": 0, "target": 21, "heaters": [heater]})
+            said, field = body.split(b"\n", 1)
+            self.assertEqual((status, len(field)), (200, 2 * 64))
+            self.assertGreater(json.loads(said)["mean"], 10)
+            wall = {**heater, "x": 0.0}
+            status, body = ask({"do": "try", "outside": 0, "target": 21, "heaters": [], "places": [heater, wall]})
+            scores = json.loads(body)["scores"]
+            self.assertAlmostEqual(scores[0]["mean"], 21, places=3)
+            self.assertIsNone(scores[1])
+            # What the program refuses is explained, and the next request works.
+            self.assertEqual(ask({"do": "plan", "nx": 8, "ny": 8, "cell": 0.5, "wall": 0.45, "plan": "a" * 64})[0], 400)
+            self.assertEqual(ask({"do": "settle", "outside": 0, "target": 21, "heaters": [heater]})[0], 200)
+
+    def test_nothing_but_numbers_and_plans_reaches_the_heating_program(self):
+        step = {"do": "step", "steps": 1, "outside": 0, "target": 21, "heaters": []}
+        for request in (None, [], {}, {"do": "quit"}, {**step, "outside": "0\nreset 5"}, {**step, "target": float("nan")},
+                        {**step, "heaters": {}}, {**step, "heaters": ["x"]}, {**step, "heaters": [{"x": 1}]}, {**step, "steps": True},
+                        {"do": "plan", "nx": 3, "ny": 3, "cell": 1, "wall": 1, "plan": "a"},
+                        {"do": "plan", "nx": 3.0, "ny": 3, "cell": 1, "wall": 1, "plan": "." * 9},
+                        {"do": "plan", "nx": 3, "ny": 3, "cell": 1, "wall": 1, "plan": "č" * 9}):
+            with self.subTest(request=request), self.assertRaises(heat.BadRequest):
+                heat.command(request)
+
+    def test_without_the_heating_program_the_page_is_told(self):
+        with mock.patch.object(server.FLAT, "program", self.folder / "nema"):
+            status, answer, _ = self.request("POST", "/api/heat", '{"do": "reset", "celsius": 1}', {"X-P08": "1"})
+        self.assertEqual(status, 503)
+        self.assertIn("run.sh", json.loads(answer)["error"])
+
+    def test_the_recorded_flat_is_the_one_on_the_page(self):
+        saved = (STATIC / "heat-data.js").read_text(encoding="utf-8")
+        saved = json.loads(saved[saved.index("HEAT_DATA = ") + len("HEAT_DATA = "):].rstrip().rstrip(";"))
+        flat = record_heat.read_flat()
+        nx, ny, plan = record_heat.letters(flat, set())
+        self.assertEqual((saved["unknowns"], len(plan)), (nx * ny, nx * ny))
+        field = gzip.decompress(base64.b64decode(saved["field"]))
+        self.assertEqual(len(field), 2 * saved["pictures"] * (nx // saved["every"]) * (ny // saved["every"]))
+        self.assertEqual(len(saved["numbers"]), saved["pictures"])
+        known = {o["id"] for o in flat["openings"]}
+        self.assertTrue(all(set(event["open"]) <= known for event in saved["events"]))
 
     def test_the_exported_page_needs_no_other_file(self):
         page = server.standalone()
@@ -358,7 +415,7 @@ class Server(InFolder):
 class Page(unittest.TestCase):
     def test_every_file_is_used_and_every_used_file_exists(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        used = set(re.findall(r'(?:src|href)="([\w.]+)"', page)) | {"index.html"}
+        used = set(re.findall(r'(?:src|href)="([\w.-]+)"', page)) | {"index.html"}
         self.assertEqual(used, {path.name for path in STATIC.iterdir()})
 
     def test_every_colour_has_a_light_and_a_dark_value(self):

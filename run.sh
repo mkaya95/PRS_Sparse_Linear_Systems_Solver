@@ -13,6 +13,7 @@
 #   ./run.sh rezultati        ponovo ispisuje sačuvane tabele
 #   ./run.sh prikaz           slike matrica i snimak rada niti za stranicu (bench ih ne pravi)
 #   ./run.sh ui               prikaz rezultata u browseru
+#   ./run.sh grijanje         stan koji naš solver grije uživo, u browseru
 #   ./run.sh ui --izvoz F     isti prikaz kao jedan HTML fajl F, radi i bez servera
 #   ./run.sh all              setup, test i bench --quick
 #
@@ -196,6 +197,10 @@ case "$command" in
   prikaz) views "$@" ;;
   rezultati) results ;;
   ui) exec python3 ui/server.py "$@" ;;
+  grijanje)
+    build_release
+    exec python3 ui/server.py --tab grijanje "$@"
+    ;;
   all)
     setup "$@"
     run_tests

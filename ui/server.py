@@ -21,12 +21,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import data  # noqa: E402
+import heat  # noqa: E402
 import runs  # noqa: E402
 from jobs import Busy, Runner  # noqa: E402
 
 STATIC = pathlib.Path(__file__).resolve().parent / "static"
 LOOPBACK = ("127.0.0.1", "localhost", "[::1]")
 RUNNER = Runner()
+FLAT = heat.Flat()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -89,6 +91,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(request, dict):
                     raise runs.InputError("Neispravan zahtjev.")
                 return self.send_json({"job": RUNNER.start(runs.job_for(request)).snapshot()})
+            if url.path == "/api/heat":
+                return self.send(FLAT.ask(json.loads(self.rfile.read(min(length, heat.MAX_REQUEST)) or b"null")),
+                                 "application/octet-stream")
             if url.path == "/api/stop":
                 return self.send_json({"stopping": RUNNER.stop()})
             if url.path == "/api/upload":
@@ -96,7 +101,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"matrix": runs.save_upload(name, length, self.rfile)})
         except Busy as error:
             return self.send_problem(str(error), HTTPStatus.CONFLICT)
-        except (runs.InputError, json.JSONDecodeError) as error:
+        except heat.Unavailable as error:
+            return self.send_problem(str(error), HTTPStatus.SERVICE_UNAVAILABLE)
+        except (runs.InputError, heat.BadRequest, json.JSONDecodeError) as error:
             return self.send_problem(str(error), HTTPStatus.BAD_REQUEST)
         except OSError as error:
             return self.send_problem(f"Fajl se ne može sačuvati: {error.strerror}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -120,13 +127,13 @@ def embed(value):
 def standalone():
     """The page with its styles, scripts and all data inside."""
     page = (STATIC / "index.html").read_text(encoding="utf-8")
-    page = re.sub(r'<link rel="stylesheet" href="([\w.]+)">',
+    page = re.sub(r'<link rel="stylesheet" href="([\w.-]+)">',
                   lambda m: f"<style>\n{(STATIC / m[1]).read_text(encoding='utf-8')}</style>", page)
     everything = data.everything()
     views = {f"{machine['name']}/{name}": json.loads(data.view_path(machine["name"], name).read_text(encoding="utf-8"))
              for machine in everything["machines"] for name in machine["views"]}
     saved = f"<script>window.P08_SAVED = {embed({'data': everything, 'views': views})};</script>\n"
-    page = re.sub(r'<script src="([\w.]+)"></script>',
+    page = re.sub(r'<script src="([\w.-]+)"></script>',
                   lambda m: f"<script>\n{(STATIC / m[1]).read_text(encoding='utf-8')}</script>", page)
     return page.replace("<script>", saved + "<script>", 1)
 
@@ -138,6 +145,7 @@ def make_server(port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=8008)
+    parser.add_argument("--tab", default="", help="dio prikaza u ispisanoj adresi, npr. grijanje")
     parser.add_argument("--izvoz", metavar="FAJL.html", help="sačuva prikaz u jedan fajl i završi")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -150,13 +158,15 @@ def main():
     except OSError as error:
         print(f"Port {args.port} se ne može koristiti: {error.strerror}. Probajte --port {args.port + 1}.")
         return 1
-    print(f"Otvorite http://localhost:{server.server_address[1]}/ u browseru. Ctrl+C zaustavlja server.", flush=True)
+    address = f"http://localhost:{server.server_address[1]}/" + (f"#{args.tab}" if args.tab else "")
+    print(f"Otvorite {address} u browseru. Ctrl+C zaustavlja server.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nServer je zaustavljen.")
         RUNNER.stop()
     finally:
+        FLAT.close()
         server.server_close()
     return 0
 
