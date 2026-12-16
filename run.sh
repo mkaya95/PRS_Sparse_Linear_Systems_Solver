@@ -155,8 +155,13 @@ bench() {
 measure() {
   build_release
   python3 scripts/make_graphs.py "$data"
-  python3 scripts/compare.py --build "$build/release" --data-dir "$data" --full "$@"
-  python3 scripts/make_views.py --build "$build/release" --data-dir "$data"
+  local folder
+  folder=$(python3 scripts/compare.py --build "$build/release" --data-dir "$data" --where "$@")
+  # 1 znači da neki solver nije uspio na nekoj matrici. Ostala mjerenja su i tada dobra.
+  python3 scripts/compare.py --build "$build/release" --data-dir "$data" --full "$@" || [ $? = 1 ]
+  check | grep -v '^==' | tee "$folder/provjera.txt"
+  python3 scripts/make_views.py --build "$build/release" --data-dir "$data" --out "$folder/prikaz"
+  echo "Sve je u folderu $folder"
 }
 
 # check [IME [NITI]]

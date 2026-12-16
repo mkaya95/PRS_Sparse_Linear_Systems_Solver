@@ -52,7 +52,7 @@ Model je pojednostavljen: stan se gleda odozgo, zrak u sobi se miješa kao da ja
 Potreban je Linux, ili WSL2 na Windowsu. Na Ubuntuu i Debianu:
 
 ```bash
-sudo apt install g++ git python3 python3-venv
+sudo apt update && sudo apt install g++ git python3 python3-venv
 git clone https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver
 cd PRS_Sparse_Linear_Systems_Solver
 
@@ -76,7 +76,7 @@ cd PRS_Sparse_Linear_Systems_Solver
 | `./run.sh rezultati` | ponovo ispisuje sačuvane tabele |
 | `./run.sh ui --izvoz prikaz.html` | cijela stranica kao jedan fajl, koji se otvara i bez servera |
 
-Laptop neka bude na punjaču, a drugi programi zatvoreni. Na WSL2 je `/mnt/c` spor, pa projekat klonirajte u Linux folder, npr. `~/`. WSL2 uzima samo pola memorije računara. Za `Emilia_923` treba oko 33 GB, pa u fajl `.wslconfig` u svom Windows folderu upišite `[wsl2]` i ispod toga npr. `memory=56GB`, i pokrenite `wsl --shutdown`.
+Laptop neka bude na punjaču, a drugi programi zatvoreni. Na WSL2 je `/mnt/c` spor, pa projekat klonirajte u Linux folder, npr. `~/`. WSL2 uzima samo pola memorije računara. Za `Emilia_923` treba oko 33 GB, pa u fajl `.wslconfig` u svom Windows folderu upišite `[wsl2]` i ispod toga npr. `memory=48GB`, i pokrenite `wsl --shutdown`.
 
 ### Druga matrica
 
