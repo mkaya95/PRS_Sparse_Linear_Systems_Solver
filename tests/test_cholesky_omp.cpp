@@ -90,6 +90,32 @@ TEST(a_tree_that_is_one_long_chain_works) {
   check_thread_counts(lower_from_triplets(a));
 }
 
+// Thousands of rows on their own between the rows of a grid, and thousands of pairs that hang on one dense block: units
+// far too small for a task each, next to some that are large.
+TEST(many_tiny_subtrees_next_to_large_ones_work) {
+  const CsrMatrix grid = make_stencil(Stencil::Point27, 14);
+  Triplets<double> a;
+  a.n = 2 * grid.n_rows + 40000;
+  for (Index i = 0; i < grid.n_rows; ++i) {
+    for (std::int64_t k = grid.row_ptr[i]; k < grid.row_ptr[i + 1]; ++k) a.add(2 * i, 2 * grid.col[k], grid.val[k]);
+    a.add(2 * i + 1, 2 * i + 1, 3.0 + i);
+  }
+  const Index hub = a.n - 40, first = 2 * grid.n_rows;
+  for (Index i = first; i < a.n; ++i) a.add(i, i, i < hub ? 4.0 : 90000.0);
+  const auto link = [&a](Index i, Index j) {
+    a.add(i, j, -1.0);
+    a.add(j, i, -1.0);
+  };
+  for (Index i = first; i + 1 < hub; i += 2) {
+    link(i, i + 1);
+    link(i, hub + (i / 2) % 40);
+  }
+  for (Index i = hub; i < a.n; ++i) {
+    for (Index j = hub; j < i; ++j) link(i, j);
+  }
+  check_thread_counts(lower_from_triplets(a));
+}
+
 TEST(repeated_runs_agree) {
   const LowerCsc<Complex> a = forest(40, 14);
   const std::vector<Complex> b = known_solution<Complex>(a.n);
