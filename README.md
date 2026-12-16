@@ -37,6 +37,16 @@ Mjereno je na laptopu (Intel i5-1335U, 8 GB memorije za WSL2, GCC 13.3, Eigen 5.
 
 Sve vrijednosti, po nitima i fazama, ispisuje `./run.sh rezultati`, a prikazuje `./run.sh ui`.
 
+## Primjena: grijanje stana
+
+![Temperatura u stanu tokom 18 sati grijanja](docs/grijanje.gif)
+
+Solver ovdje uživo računa temperaturu u 184.320 tačaka jednog stana. Napolju je −5 °C. Stan se prvo zagrije, pa se otvori prozor u dnevnom boravku, pa se zatvori, i na kraju se izoluju vanjski zidovi. `./run.sh grijanje` otvara isti stan u browseru. U njemu se grijalice pomjeraju, prozori i vrata otvaraju, zidovi zidaju i ruše, a program može i naći najbolje mjesto za grijalicu.
+
+Svaki korak od 20 sekundi je jedan sistem `A·x = b` sa istom matricom i novom desnom stranom, a matrica se mijenja samo kad se promijeni stan. Za to je direktni solver najbolji: u 18 sati grijanja ima 3.240 rješavanja, a samo 4 faktorizacije. Na laptopu, sa 4 niti, analiza traje oko 60 ms, faktorizacija 35 ms, a jedno rješavanje 5,5 ms.
+
+Model je pojednostavljen: stan se gleda odozgo, zrak u sobi se miješa kao da jako dobro provodi toplotu, a sunca, ljudi i susjednih stanova nema. Opisan je u [`apps/heat_model.hpp`](apps/heat_model.hpp).
+
 ## Kako ponoviti rezultate
 
 Potreban je Linux, ili WSL2 na Windowsu. Na Ubuntuu i Debianu:
@@ -50,6 +60,7 @@ cd PRS_Sparse_Linear_Systems_Solver
 ./run.sh bench --quick    # poređenje na profesorovim matricama, oko 1 min
 ./run.sh provjera         # isto poređenje u jednom kratkom programu, bez ostatka našeg koda za mjerenje
 ./run.sh ui               # rezultati u browseru, na http://localhost:8008
+./run.sh grijanje         # stan koji naš solver grije uživo
 ```
 
 `setup` sve preuzima u folder projekta, pa `sudo` treba samo za prvu liniju. Intel MKL zauzima 1,1 GB. Bez njega i CHOLMOD-a (`./run.sh setup --bez-mkl`) poredi se samo sa Eigenovim vlastitim solverima.
@@ -107,6 +118,7 @@ Rezultati se spremaju u `results/<mašina>/poredjenje.csv`, jedan red po ponavlj
 `./run.sh ui` otvara prikaz svih matrica i rezultata. Sačuvani rezultati se vide i na Windowsu, bez kompajliranja: `python ui/server.py`.
 
 - **Pregled**: ko je brži, na kojoj matrici i u kojoj fazi.
+- **Grijanje**: stan koji naš solver grije uživo. Bez kompajliranog programa vrti se snimak.
 - **Matrice**: matrica prije i poslije uređivanja, njen faktor `L`, i animacija stvarnog snimka faktorizacije, na kojoj se vidi šta je radila koja nit.
 - **Kako radi**: animacija eliminacije na maloj mreži, za tri redoslijeda.
 - **Skaliranje** i **Tačnost**: ubrzanje po broju niti, rezidual i greška svih solvera.

@@ -30,7 +30,7 @@ Dvije stvari poboljšavaju nested dissection:
 
 U odnosu na našu prvu verziju nested dissectiona, broj operacija je na `ldoor` manji za 16%, na `apache2` za 18%, a na `inline_1` za 13%.
 
-Solver uvijek krene minimalnim stepenom. Nested dissection proba samo ako bi faktorizacija trajala bar dvostruko duže od njega, a na malim grafovima (ispod 50.000 čvorova) pet puta duže, jer tamo manje uštedi. Na kraju zadrži bolji redoslijed. Polovine se uređuju paralelno, a redoslijed ne zavisi od broja niti.
+Solver uvijek krene minimalnim stepenom. Nested dissection proba samo ako bi faktorizacija trajala bar dvostruko duže od njega, a na malim grafovima (ispod 50.000 čvorova) pet puta duže, jer tamo manje uštedi. Ako je već prvi separator prevelik, kao u slučajnim grafovima, odmah odustane. Na kraju zadrži bolji redoslijed. Polovine se uređuju paralelno, a redoslijed ne zavisi od broja niti.
 
 ### 2. Simbolička analiza
 
@@ -47,7 +47,7 @@ Postoje dvije, a solver bira po broju operacija po nenuli faktora:
 - **Jednostavna** (`simple_factor.hpp`), red po red, kad je faktor vrlo rijedak (`pegase_2`, `pegase_6`). Nema troška oko blokova.
 - **Multifrontalna** (`multifrontal.hpp`), kad ima gustih blokova. Za svaki supernod sastavi gustu matricu (front), faktorizuje je i ostatak preda roditelju. Skoro sav posao je množenje gustih blokova (`dense_kernels.hpp`), koje dobro koristi keš i vektorske jedinice. Zato ova faktorizacija postiže desetak puta više operacija u sekundi od Eigenovog `SimplicialLLT`, koji radi broj po broj.
 
-Paralelno radi na dva načina, sa OpenMP zadacima: nezavisna podstabla idu različitim nitima, a veliki frontovi pri korijenu se dijele na pločice. Redoslijed sabiranja ne zavisi od niti, pa je rezultat **isti do zadnjeg bita** sa bilo kojim brojem niti.
+Paralelno radi na dva načina, sa OpenMP zadacima: nezavisna podstabla idu različitim nitima, a veliki frontovi pri korijenu se dijele na pločice. Sitna podstabla dijele jedan zadatak, jer bi hiljade zadataka koštale više od samog posla. Redoslijed sabiranja ne zavisi od niti, pa je rezultat **isti do zadnjeg bita** sa bilo kojim brojem niti.
 
 ### 4. Rješavanje
 
