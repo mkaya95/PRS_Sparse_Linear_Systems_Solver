@@ -684,7 +684,8 @@ class MadeGraphs(unittest.TestCase):
 
 
 class DownloadFallback(unittest.TestCase):
-    """A local server stands in for the matrix hosts: /denied refuses, as the main host does."""
+    """A local server stands in for the matrix hosts: /denied refuses, as the main host does, and /broken closes the
+    connection halfway through the file."""
 
     ENTRY = {"name": "tiny", "group": "Test", "rows": 2, "nnz": 2}
     MTX = b"%%MatrixMarket matrix coordinate real general\n2 2 2\n1 1 1\n2 2 1\n"
@@ -703,6 +704,11 @@ class DownloadFallback(unittest.TestCase):
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(archive)
+                elif self.path.startswith("/broken/"):
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(archive)))
+                    self.end_headers()
+                    self.wfile.write(archive[:len(archive) // 2])
                 else:
                     self.send_error(403)
 
@@ -719,6 +725,15 @@ class DownloadFallback(unittest.TestCase):
     def test_a_refused_download_falls_back_to_the_next_host(self):
         download_matrices.BASE_URLS = [
             self.base + "/denied/{group}/{name}.tar.gz",
+            self.base + "/mirror/{group}/{name}.tar.gz",
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            download_matrices.fetch(self.ENTRY, d)
+            self.assertEqual(pathlib.Path(d, "tiny.mtx").read_bytes(), self.MTX)
+
+    def test_a_download_that_breaks_off_falls_back_to_the_next_host(self):
+        download_matrices.BASE_URLS = [
+            self.base + "/broken/{group}/{name}.tar.gz",
             self.base + "/mirror/{group}/{name}.tar.gz",
         ]
         with tempfile.TemporaryDirectory() as d:
