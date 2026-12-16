@@ -16,6 +16,9 @@ How it measures:
   - The repeats are split into two passes over the solvers, the second in reverse order. A machine that slows
     down during the run shows as a difference between the passes, and the table marks it.
   - Threads are bound to cores, one per physical core as long as there are enough.
+  - The C library gives all of them 2 MB memory pages and keeps freed memory for the next repeat (MEMORY). Our
+    solver asks for such pages itself and the libraries do not, so without this a part of the difference would
+    come from the operating system.
   - A solver expected not to fit in memory is skipped, and its row says how much it needs.
 
 Every repeat is one row of the CSV, appended. scripts/comparison_table.py prints the table again at any time.
@@ -45,6 +48,8 @@ DIRECT_SOLVERS = ["eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-chol
 CG_SOLVERS = ["eigen-cg", "ours-cg"]
 ONE_THREAD_ONLY = {"eigen-simplicial", "eigen-ldlt"}
 MORE_THREADS_ONLY = {"eigen-pardiso-pnd"}  # with one thread it does what eigen-pardiso does
+MEMORY = ("glibc.malloc.hugetlb=1:glibc.malloc.trim_threshold=4000000000:"
+          "glibc.malloc.mmap_threshold=2000000000")
 PASSES = 2
 LONG_RUN_S = 60  # a solve longer than this is repeated LONG_REPEATS times instead of --repeat
 LONG_REPEATS = 3
@@ -138,6 +143,7 @@ class Runner:
             cpus = ",".join(map(str, self.cpus[:threads]))
             env = run_bench.thread_environment(cpus, threads)
             command = [*run_bench.pin_prefix(cpus), *command]
+        env.setdefault("GLIBC_TUNABLES", MEMORY)
         try:
             done = subprocess.run(command, capture_output=True, text=True, env=env, timeout=self.timeout)
         except subprocess.TimeoutExpired as error:
