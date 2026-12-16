@@ -15,7 +15,8 @@ function timeBar(e, longest, name, detail) {
     h("div", { class: "name" }, name, detail ? h("small", null, detail) : null));
   if (!solved(e)) {
     const status = P08.data.statuses[e.status] || e.status;
-    row.append(h("div", { class: "bar" }, h("span", { class: "why" }, e.reason ? `${status}: ${e.reason}` : status)));
+    const reason = (e.reason || "").replace(/(\d)\.(\d)/g, "$1,$2");
+    row.append(h("div", { class: "bar" }, h("span", { class: "why" }, reason ? `${status}: ${reason}` : status)));
     return row;
   }
   const colours = phaseColours(ours);
@@ -92,6 +93,25 @@ function lineChart(series, { ideal = false, yFormat = format.ratio, label = "" }
     tip.hide();
   });
   return chart;
+}
+
+// Dots on a scale of powers of ten. rows: [[name, [{value, text, label, colour, ours, open}]]], where open is a dot
+// without fill. limit adds a dashed line, tick writes the label of 10^t.
+function logDots(rows, { limit = null, tick = format.ten } = {}) {
+  const filled = rows.filter(([, list]) => list.length);
+  const logs = filled.flatMap(([, list]) => list.map((dot) => Math.log10(dot.value))).concat(limit ? [Math.log10(limit)] : []);
+  const lo = Math.floor(Math.min(...logs)), hi = Math.ceil(Math.max(...logs) + 0.01);
+  const at = (value) => `${(100 * (Math.log10(value) - lo)) / (hi - lo)}%`;
+  const every = hi - lo > 9 ? 2 : 1;
+  const ticks = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).filter((t) => (t - lo) % every === 0);
+  const lines = () => [...ticks.map((t) => h("span", { class: "line", style: { left: at(10 ** t) } })),
+    limit ? h("span", { class: "limit", style: { left: at(limit) } }) : null];
+  return h("div", null, filled.map(([name, list]) => h("div", { class: "dot-row" }, h("span", null, name),
+    h("div", { class: "dot-track" }, lines(), [...list].sort((a, b) => Number(a.ours) - Number(b.ours)).map((dot) =>
+      tip.on(h("span", { class: `dot${dot.ours ? " ours" : ""}${dot.open ? " open" : ""}`,
+        style: { left: at(dot.value), "--dot": dot.colour } }), name, [{ value: dot.text, label: dot.label }]))))),
+  h("div", { class: "dot-row", style: { height: "20px" } }, h("span"), h("div", { class: "dot-track" },
+    ticks.map((t) => h("span", { class: "tick", style: { left: at(10 ** t) } }, tick(t))))));
 }
 
 // A canvas that is sharp on every screen and repaints when its size changes. draw works in CSS pixels.
