@@ -1300,8 +1300,14 @@ class CompareParts(unittest.TestCase):
     def test_machine_names_are_short(self):
         self.assertEqual(compare.machine_name("13th Gen Intel(R) Core(TM) i5-1335U"), "i5-1335U")
         self.assertEqual(compare.machine_name("AMD EPYC 9V74 80-Core Processor"), "EPYC-9V74")
+        self.assertEqual(compare.machine_name("AMD Ryzen 7 PRO 6850U with Radeon Graphics"), "Ryzen-7-PRO-6850U")
         self.assertEqual(compare.machine_name("Intel(R) Xeon(R) CPU @ 2.20GHz"), "Xeon")
         self.assertEqual(compare.machine_name(""), "masina")
+
+    def test_eigens_blas_is_used_where_mkl_may_be_slow(self):
+        self.assertEqual(compare.default_solvers("13th Gen Intel(R) Core(TM) i5-1335U", False), compare.DIRECT_SOLVERS)
+        self.assertLess(set(compare.EIGEN_BLAS), set(compare.default_solvers("AMD Ryzen 7 PRO 6850U", True)))
+        self.assertLessEqual(set(compare.EIGEN_BLAS), set(comparison_table.EIGEN_DIRECT))
 
     def test_a_solver_that_does_not_fit_says_how_much_it_needs(self):
         self.assertIsNone(compare.skip_reason("ours-cholesky", "10000000000", "1000", 20e9))
@@ -1376,6 +1382,21 @@ class Compare(unittest.TestCase):
         self.assertEqual(entries["eigen-simplicial"]["status"], "failed")
         self.assertIn("SIGSEGV", entries["eigen-simplicial"]["reason"])
         self.assertEqual(entries["ours-cholesky"]["status"], "ok")
+
+    def test_the_full_measurement_continues_where_it_stopped(self):
+        (self.folder / "prva.txt").write_text("1 1 2\n1 2 1\n2 1 1\n2 2 2\n")
+        options = ("--full", "--threads", "1", "--solvers", "eigen-simplicial,ours-cholesky")
+        done = self.compare(*options)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        before = comparison_table.load(self.out)
+        self.assertEqual(len(before), 2 * 40)
+        (self.folder / "druga.txt").write_text("1 1 3\n2 2 3\n")
+        done = self.compare(*options)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("prva", done.stdout.splitlines()[0])
+        after = comparison_table.load(self.out)
+        self.assertEqual(after[:len(before)], before)
+        self.assertEqual({row["matrix"] for row in after[len(before):]}, {"druga"})
 
     def test_another_csv_is_not_appended_to(self):
         self.out.parent.mkdir()

@@ -20,6 +20,11 @@ How it measures:
     solver asks for such pages itself and the libraries do not, so without this a part of the difference would
     come from the operating system.
   - A solver expected not to fit in memory is skipped, and its row says how much it needs.
+  - On a processor that is not Intel's, CHOLMOD also runs with the BLAS that comes with Eigen, in case MKL is slow
+    there.
+
+--full is the measurement for the report. It repeats small matrices more often, leaves out solvers that would take
+hours on the largest ones, and can be stopped: started again, it continues with the matrices that are missing.
 
 Every repeat is one row of the CSV, appended. scripts/comparison_table.py prints the table again at any time.
 
@@ -45,6 +50,10 @@ import run_bench  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DIRECT_SOLVERS = ["eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-cholmod-md", "eigen-pardiso",
                   "eigen-pardiso-md", "eigen-pardiso-pnd", "ours-cholesky"]
+# The same solver with its dense kernels from the BLAS that comes with Eigen instead of MKL's, which Intel writes for
+# its own processors. The build makes that library, and the benchmark gets it preloaded.
+EIGEN_BLAS = {"eigen-cholmod-eb": "eigen-cholmod", "eigen-cholmod-md-eb": "eigen-cholmod-md"}
+EIGEN_BLAS_LIBRARY = "libeigen_blas.so"
 CG_SOLVERS = ["eigen-cg", "ours-cg"]
 ONE_THREAD_ONLY = {"eigen-simplicial", "eigen-ldlt"}
 MORE_THREADS_ONLY = {"eigen-pardiso-pnd"}  # with one thread it does what eigen-pardiso does
@@ -58,7 +67,14 @@ LONG_REPEATS = 3
 # ours everywhere. The libraries order in their own way, so they are asked themselves.
 MEMORY_MARGIN = 1.2
 LIBRARIES = {"eigen-pardiso": "mkl_version", "eigen-pardiso-md": "mkl_version", "eigen-pardiso-pnd": "mkl_version",
-             "eigen-cholmod": "cholmod_version", "eigen-cholmod-md": "cholmod_version"}
+             "eigen-cholmod": "cholmod_version", "eigen-cholmod-md": "cholmod_version",
+             "eigen-cholmod-eb": "cholmod_version", "eigen-cholmod-md-eb": "cholmod_version"}
+# With --full: {operations in our factorization up to which: repeats}, and the rest of the limits. A solver that only
+# has minimum degree needs several times as many on a matrix as large as that, and Eigen's own two do about 2 billion
+# a second, so a single solve with them could take hours.
+FULL_REPEATS = ((1e9, 40), (1e12, 4), (float("inf"), 2))
+HUGE = 1e12
+NOT_FOR_HUGE = {"eigen-simplicial", "eigen-ldlt", "eigen-cholmod-md", "eigen-cholmod-md-eb", "eigen-pardiso-md"}
 
 
 def read_text(path):
@@ -94,7 +110,8 @@ def default_threads(cores):
 
 def machine_name(cpu_model):
     """'13th Gen Intel(R) Core(TM) i5-1335U' -> 'i5-1335U'."""
-    name = re.sub(r"\((R|TM)\)|@.*|\b\d+th Gen\b|\b\d+-Core\b|\b(Intel|AMD|Core|CPU|Processor)\b", " ", cpu_model)
+    name = re.sub(r"\((R|TM)\)|@.*|\bwith Radeon\b.*|\b\d+th Gen\b|\b\d+-Core\b|\b(Intel|AMD|Core|CPU|Processor)\b", " ",
+                  cpu_model)
     return re.sub(r"[^A-Za-z0-9.-]+", "-", name).strip("-") or "masina"
 
 
@@ -131,19 +148,24 @@ def exit_reason(returncode, stderr):
 class Runner:
     def __init__(self, args, cpus):
         self.binary = os.path.join(args.build, "bench_direct")
+        self.eigen_blas = os.path.abspath(os.path.join(args.build, EIGEN_BLAS_LIBRARY))
         self.cpus = cpus
         self.bind = not args.no_pin
         self.timeout = args.timeout
 
-    def run(self, *options, threads=1):
+    def run(self, *options, solver=None, threads=1):
         """Runs bench_direct. Returns (stdout, None), or (what it printed so far, why it stopped)."""
         command = [self.binary, *map(str, options), "--threads", str(threads)]
+        if solver is not None:
+            command += ["--solver", EIGEN_BLAS.get(solver, solver)]
         env = dict(os.environ)
         if self.bind and threads <= len(self.cpus):
             cpus = ",".join(map(str, self.cpus[:threads]))
             env = run_bench.thread_environment(cpus, threads)
             command = [*run_bench.pin_prefix(cpus), *command]
         env.setdefault("GLIBC_TUNABLES", MEMORY)
+        if solver in EIGEN_BLAS:
+            env["LD_PRELOAD"] = self.eigen_blas
         try:
             done = subprocess.run(command, capture_output=True, text=True, env=env, timeout=self.timeout)
         except subprocess.TimeoutExpired as error:
@@ -165,7 +187,20 @@ def skip_reason(solver, peak_bytes, input_mb, available):
     return f"treba oko {need / 1e9:.1f} GB memorije, slobodno je {available / 1e9:.1f} GB"
 
 
+def default_solvers(cpu_model, with_cg):
+    solvers = DIRECT_SOLVERS + ([] if "Intel" in cpu_model else list(EIGEN_BLAS))
+    return solvers + (CG_SOLVERS if with_cg else [])
+
+
+def finished_matrices(out, commit):
+    """The matrices that the CSV already has from this version of the code."""
+    if not out.exists():
+        return set()
+    return {row["matrix"] for row in comparison_table.load(out) if row["git_commit"] == commit}
+
+
 def parse_arguments():
+    known_solvers = DIRECT_SOLVERS + list(EIGEN_BLAS) + CG_SOLVERS
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", default=str(ROOT / "build" / "release"), help="folder holding bench_direct")
     parser.add_argument("--data-dir", default=str(ROOT / "data"), help="every .mtx and .txt file in it is a matrix")
@@ -173,7 +208,8 @@ def parse_arguments():
     parser.add_argument("--quick", action="store_true", help="only the professor's matrices (suite.json)")
     parser.add_argument("--matrices", default=None,
                         help="comma-separated: names from the folder, file paths, or specs such as poisson3d:40")
-    parser.add_argument("--solvers", default=None, help=f"comma-separated, from {', '.join(DIRECT_SOLVERS + CG_SOLVERS)}")
+    parser.add_argument("--full", action="store_true", help="the measurement for the report (see above)")
+    parser.add_argument("--solvers", default=None, help=f"comma-separated, from {', '.join(known_solvers)}")
     parser.add_argument("--cg", action="store_true", help="also run the conjugate gradient of both sides")
     parser.add_argument("--threads", default=None, help="comma-separated; default 1, 2, 4, ... physical cores")
     parser.add_argument("--repeat", type=int, default=8, help="repeats of every combination, over both passes")
@@ -184,10 +220,10 @@ def parse_arguments():
     args = parser.parse_args()
     if args.repeat < PASSES:
         parser.error(f"--repeat must be at least {PASSES}")
-    args.solvers = args.solvers.split(",") if args.solvers else DIRECT_SOLVERS + (CG_SOLVERS if args.cg else [])
-    unknown = [s for s in args.solvers if s not in DIRECT_SOLVERS + CG_SOLVERS]
+    args.solvers = args.solvers.split(",") if args.solvers else None  # chosen once the processor is known
+    unknown = [s for s in args.solvers or [] if s not in known_solvers]
     if unknown:
-        parser.error(f"unknown solver {unknown[0]}: use {', '.join(DIRECT_SOLVERS + CG_SOLVERS)}")
+        parser.error(f"unknown solver {unknown[0]}: use {', '.join(known_solvers)}")
     if args.threads is not None:
         try:
             args.threads = sorted({int(t) for t in args.threads.split(",")})
@@ -253,7 +289,9 @@ def main():
         **{key: about[key] for key in ("compiler", "flags", "git_commit", "eigen_version", "mkl_version",
                                      "cholmod_version")},
     }
-    for solver in [s for s in args.solvers if s in LIBRARIES and not about[LIBRARIES[s]]]:
+    args.solvers = args.solvers or default_solvers(about["cpu_model"], args.cg)
+    for solver in [s for s in args.solvers if s in LIBRARIES and not about[LIBRARIES[s]]
+                   or s in EIGEN_BLAS and not os.path.exists(runner.eigen_blas)]:
         print(f"Preskačem {comparison_table.SOLVER_LABELS[solver]}: ovaj build nema tu biblioteku "
               "(./run.sh setup je preuzima).")
         args.solvers.remove(solver)
@@ -266,6 +304,11 @@ def main():
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
+    if args.full:
+        done = finished_matrices(out, machine["git_commit"]).intersection(matrices)
+        if done:
+            print(f"Već izmjereno u {out}: {', '.join(m for m in matrices if m in done)}.")
+        matrices = {name: spec for name, spec in matrices.items() if name not in done}
     print(f"{machine['cpu']}: {cores} fizičkih jezgara, {len(allowed)} logičkih, {machine['ram_gb']} GB. "
           f"Niti: {', '.join(map(str, threads))}. Matrica: {len(matrices)}.\n")
 
@@ -277,11 +320,10 @@ def main():
 
         def record(row):
             row = {**machine, **row}
-            writer.writerow(row)
-            f.flush()
             rows.append({key: str(row.get(key, "")) for key in comparison_table.COLUMNS})
 
         for matrix, spec in matrices.items():
+            first_row = len(rows)
             jobs = [(solver, count) for solver in args.solvers for count in threads
                     if solver not in (MORE_THREADS_ONLY if count == 1 else ONE_THREAD_ONLY)]
             problem, plan = None, {}
@@ -291,9 +333,11 @@ def main():
                 text, problem = runner.run("--matrix", spec, "--plan", 1)
                 status, plan = "failed", name_values(text)
             size = {"matrix": matrix, **{key: plan.get(key, "") for key in ("n", "nnz", "scalar")}}
+            flops = float(plan.get("flops", 0))
+            repeats = next(count for limit, count in FULL_REPEATS if flops <= limit) if args.full else args.repeat
             peaks = {solver: plan.get("peak_bytes", 0) for solver in args.solvers}
             for solver in set(LIBRARIES).intersection(args.solvers) if not problem else ():
-                text, failed = runner.run("--matrix", spec, "--plan", 1, "--solver", solver, threads=max(threads))
+                text, failed = runner.run("--matrix", spec, "--plan", 1, solver=solver, threads=max(threads))
                 # If even the analysis fails, the run itself will show why.
                 peaks[solver] = 0 if failed else name_values(text).get("peak_bytes", 0)
             stopped = set()
@@ -304,6 +348,8 @@ def main():
                     label = f"{matrix}, {comparison_table.SOLVER_LABELS[solver]}, niti {count}, prolaz {number}"
                     row = {**size, "solver": solver, "threads": count, "pass": number, "repeat": 0}
                     reason = problem or skip_reason(solver, peaks[solver], plan.get("input_mb", 0), available_bytes())
+                    if not reason and args.full and flops > HUGE and solver in NOT_FOR_HUGE:
+                        reason = "na ovako velikoj matrici bi trajalo satima"
                     if reason:
                         stopped.add((solver, count))
                         failures += problem is not None
@@ -311,13 +357,13 @@ def main():
                         print(f"{label}: {reason}", flush=True)
                         continue
                     # The first pass takes the odd one out.
-                    share = [(total + PASSES - number) // PASSES for total in (args.repeat, LONG_REPEATS)]
-                    text, reason = runner.run("--matrix", spec, "--solver", solver, "--repeat", share[0], "--warmup", 1,
-                                              "--long-run", LONG_RUN_S, "--long-repeat", share[1], threads=count)
+                    share = [(total + PASSES - number) // PASSES for total in (repeats, LONG_REPEATS)]
+                    text, reason = runner.run("--matrix", spec, "--repeat", share[0], "--warmup", 1, "--long-run",
+                                              LONG_RUN_S, "--long-repeat", share[1], solver=solver, threads=count)
                     # A process killed while printing leaves half a line, which has no last column.
                     done = [r for r in csv.DictReader(io.StringIO(text)) if r.get("fwd_error")]
                     for result in done:
-                        record({**result, **size, "pass": number})
+                        record({**result, **size, "solver": solver, "pass": number})
                     if reason or not done:
                         reason = reason or "nema rezultata"
                         record({**row, "repeat": len(done), "status": "failed", "reason": reason})
@@ -330,11 +376,18 @@ def main():
                         continue
                     middle = sorted(float(r["total_s"]) for r in done)[(len(done) - 1) // 2]
                     print(f"{label}: {comparison_table.format_time(middle)}", flush=True)
+            # A matrix is written when it is complete, so the file never holds half of one.
+            writer.writerows(rows[first_row:])
+            f.flush()
 
-    print("\n" + comparison_table.format_table(comparison_table.summarize(rows)))
+    shown = comparison_table.load(out) if args.full else rows
+    print("\n" + comparison_table.format_table(comparison_table.summarize(shown)))
     print(f"\nSačuvano u {out}")
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit("\nPrekinuto. Matrice koje su završene su sačuvane.")

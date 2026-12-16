@@ -8,6 +8,8 @@
 #   ./run.sh test             build sa provjerama memorije i svi testovi
 #   ./run.sh bench --quick    poređenje sa Eigenom na profesorovim matricama, oko 1 min
 #   ./run.sh bench            poređenje na svim matricama iz foldera data/
+#   ./run.sh mjerenje         cijelo mjerenje za izvještaj: sve matrice iz foldera data/ i dva grafa koja sam napravi.
+#                             Traje satima. Može se prekinuti, a kad se ponovo pokrene nastavlja gdje je stalo
 #   ./run.sh provjera [IME [NITI]]   isto poređenje u jednom kratkom programu (apps/check_against_eigen.cpp), bez
 #                             ostatka našeg koda za mjerenje. Bez imena ide kroz profesorove matrice
 #   ./run.sh rezultati        ponovo ispisuje sačuvane tabele
@@ -150,6 +152,13 @@ bench() {
   python3 scripts/compare.py --build "$build/release" --data-dir "$data" "$@"
 }
 
+measure() {
+  build_release
+  python3 scripts/make_graphs.py "$data"
+  python3 scripts/compare.py --build "$build/release" --data-dir "$data" --full "$@"
+  python3 scripts/make_views.py --build "$build/release" --data-dir "$data"
+}
+
 # check [IME [NITI]]
 check() {
   local name="${1:-}" threads="${2:-1}" file
@@ -193,6 +202,7 @@ case "$command" in
   setup) setup "$@" ;;
   test) run_tests ;;
   bench) bench "$@" ;;
+  mjerenje) measure "$@" ;;
   provjera) check "$@" ;;
   prikaz) views "$@" ;;
   rezultati) results ;;

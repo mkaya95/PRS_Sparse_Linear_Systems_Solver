@@ -25,6 +25,8 @@ SOLVER_LABELS = {
     "eigen-ldlt": "Eigen SimplicialLDLT",
     "eigen-cholmod": "Eigen Cholmod",
     "eigen-cholmod-md": "Eigen Cholmod, min. st.",
+    "eigen-cholmod-eb": "Eigen Cholmod, Eigen BLAS",
+    "eigen-cholmod-md-eb": "Eigen Cholmod, min. st., Eigen BLAS",
     "eigen-pardiso": "Eigen Pardiso (MKL)",
     "eigen-pardiso-md": "Eigen Pardiso, min. st.",
     "eigen-pardiso-pnd": "Eigen Pardiso, par. ND",
@@ -33,8 +35,8 @@ SOLVER_LABELS = {
     "ours-cg": "naš CG",
 }
 # Eigen's direct solvers. Our solver is compared with whichever of them is the fastest on each matrix.
-EIGEN_DIRECT = ("eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-cholmod-md", "eigen-pardiso",
-                "eigen-pardiso-md", "eigen-pardiso-pnd")
+EIGEN_DIRECT = ("eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-cholmod-md", "eigen-cholmod-eb",
+                "eigen-cholmod-md-eb", "eigen-pardiso", "eigen-pardiso-md", "eigen-pardiso-pnd")
 STATUS_LABELS = {
     "ok": "",
     "not_positive_definite": "nije pozitivno definitna",
@@ -115,6 +117,7 @@ def format_time(seconds):
 def format_table(entries):
     """A text table per matrix. Ratios above 1 mean that our solver is faster."""
     lines = []
+    width = max([24] + [len(SOLVER_LABELS.get(entry["solver"], entry["solver"])) + 1 for entry in entries])
     for matrix in dict.fromkeys(entry["matrix"] for entry in entries):
         own = [entry for entry in entries if entry["matrix"] == matrix]
         sized = next((entry for entry in own if entry["n"]), None)
@@ -123,10 +126,10 @@ def format_table(entries):
             kind = "kompleksna" if sized["scalar"] == "complex" else "realna"
             title += f": {int(sized['n'])} redova, {int(sized['nnz'])} nenula, {kind}"
         lines += ["", title]
-        lines.append(f"  {'solver':<24}{'niti':>4}  {'analiza':>10} {'faktoriz.':>10} {'rješavanje':>10} "
+        lines.append(f"  {'solver':<{width}}{'niti':>4}  {'analiza':>10} {'faktoriz.':>10} {'rješavanje':>10} "
                      f"{'UKUPNO':>10}  {'min - max':<23} {'rezidual':>8}  odnos")
         for entry in own:
-            start = f"  {SOLVER_LABELS.get(entry['solver'], entry['solver']):<24}{entry['threads']:>4}  "
+            start = f"  {SOLVER_LABELS.get(entry['solver'], entry['solver']):<{width}}{entry['threads']:>4}  "
             status = STATUS_LABELS.get(entry["status"], entry["status"])
             if "total_s" not in entry:
                 lines.append(start + status + (f": {entry['reason']}" if entry["reason"] else ""))

@@ -45,7 +45,7 @@ Bez ijednog računanja vrijednosti odredi se cijela struktura faktora (`symbolic
 Postoje dvije, a solver bira po broju operacija po nenuli faktora:
 
 - **Jednostavna** (`simple_factor.hpp`), red po red, kad je faktor vrlo rijedak (`pegase_2`, `pegase_6`). Nema troška oko blokova.
-- **Multifrontalna** (`multifrontal.hpp`), kad ima gustih blokova. Za svaki supernod sastavi gustu matricu (front), faktorizuje je i ostatak preda roditelju. Skoro sav posao je množenje gustih blokova (`dense_kernels.hpp`), koje dobro koristi keš i vektorske jedinice. Zato ova faktorizacija postiže desetak puta više operacija u sekundi od Eigenovog `SimplicialLLT`, koji radi broj po broj.
+- **Multifrontalna** (`multifrontal.hpp`), kad ima gustih blokova. Za svaki supernod sastavi gustu matricu (front), faktorizuje je i ostatak preda roditelju. Skoro sav posao je množenje gustih blokova (`dense_kernels.hpp`), koje dobro koristi keš i vektorske jedinice. Kolone širokog fronta idu u grupama od 192, da se ono što je lijevo od njih čita iz memorije jednom za cijelu grupu. Zato ova faktorizacija postiže desetak puta više operacija u sekundi od Eigenovog `SimplicialLLT`, koji radi broj po broj.
 
 Paralelno radi na dva načina, sa OpenMP zadacima: nezavisna podstabla idu različitim nitima, a veliki frontovi pri korijenu se dijele na pločice. Sitna podstabla dijele jedan zadatak, jer bi hiljade zadataka koštale više od samog posla. Redoslijed sabiranja ne zavisi od niti, pa je rezultat **isti do zadnjeg bita** sa bilo kojim brojem niti.
 

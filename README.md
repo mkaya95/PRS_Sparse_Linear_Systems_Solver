@@ -70,12 +70,13 @@ cd PRS_Sparse_Linear_Systems_Solver
 | `./run.sh test` | svi testovi, sa provjerama memorije (ASan i UBSan) |
 | `./run.sh setup --sve` | preuzima i deset velikih matrica iz SuiteSparse kolekcije, nekoliko GB |
 | `./run.sh bench` | poređenje na svim matricama iz foldera `data/` |
+| `./run.sh mjerenje` | cijelo mjerenje za izvještaj: sve matrice iz `data/` i dva grafa na kojima naš solver nema prednost. Traje satima. Može se prekinuti, a kad se ponovo pokrene nastavlja gdje je stalo |
 | `./run.sh provjera ldoor 6` | kratka provjera na jednoj matrici iz foldera `data/`, sa 6 niti |
 | `./run.sh prikaz` | slike matrica i snimak rada niti za stranicu |
 | `./run.sh rezultati` | ponovo ispisuje sačuvane tabele |
 | `./run.sh ui --izvoz prikaz.html` | cijela stranica kao jedan fajl, koji se otvara i bez servera |
 
-Laptop neka bude na punjaču, a drugi programi zatvoreni. Na WSL2 je `/mnt/c` spor, pa projekat klonirajte u Linux folder, npr. `~/`.
+Laptop neka bude na punjaču, a drugi programi zatvoreni. Na WSL2 je `/mnt/c` spor, pa projekat klonirajte u Linux folder, npr. `~/`. WSL2 uzima samo pola memorije računara. Za `Emilia_923` treba oko 33 GB, pa u fajl `.wslconfig` u svom Windows folderu upišite `[wsl2]` i ispod toga npr. `memory=56GB`, i pokrenite `wsl --shutdown`.
 
 ### Druga matrica
 
@@ -99,7 +100,7 @@ Svako mjerenje je cijelo rješavanje: **analiza** (redoslijed eliminacije i stru
 | Solver | Šta je | Niti |
 | --- | --- | --- |
 | Eigen SimplicialLLT, SimplicialLDLT | Eigenova vlastita faktorizacija | 1 |
-| Eigen Cholmod | CHOLMOD (SuiteSparse) kroz Eigenov `CholmodDecomposition`, sa MKL BLAS-om. Sam bira metodu, a mjeri se i samo sa minimalnim stepenom (AMD) | više |
+| Eigen Cholmod | CHOLMOD (SuiteSparse) kroz Eigenov `CholmodDecomposition`, sa MKL BLAS-om. Sam bira metodu, a mjeri se i samo sa minimalnim stepenom (AMD). Na procesorima koji nisu Intelovi mjeri se i sa BLAS-om koji dolazi uz Eigen, jer MKL tamo može biti sporiji | više |
 | Eigen Pardiso | Intel MKL PARDISO kroz Eigenov `PardisoLLT`, sa sva tri svoja redoslijeda | više |
 | **naš Cholesky** | `src/cholesky/` | više |
 
