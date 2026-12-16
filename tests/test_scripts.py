@@ -1385,11 +1385,13 @@ class Compare(unittest.TestCase):
 
     def test_the_full_measurement_continues_where_it_stopped(self):
         (self.folder / "prva.txt").write_text("1 1 2\n1 2 1\n2 1 1\n2 2 2\n")
-        options = ("--full", "--threads", "1", "--solvers", "eigen-simplicial,ours-cholesky")
+        short = ("--threads", "1", "--solvers", "eigen-simplicial,ours-cholesky")
+        options = ("--full", *short)
+        self.assertEqual(self.compare(*short).returncode, 0)  # too few repeats to count as measured
         done = self.compare(*options)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         before = comparison_table.load(self.out)
-        self.assertEqual(len(before), 2 * 40)
+        self.assertEqual(len(before), 2 * 3 + 2 * 40)
         (self.folder / "druga.txt").write_text("1 1 3\n2 2 3\n")
         done = self.compare(*options)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

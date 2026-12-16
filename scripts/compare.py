@@ -32,6 +32,7 @@ Example:
   python3 scripts/compare.py --build build/release --data-dir data --quick
 """
 import argparse
+import collections
 import csv
 import io
 import json
@@ -110,8 +111,8 @@ def default_threads(cores):
 
 def machine_name(cpu_model):
     """'13th Gen Intel(R) Core(TM) i5-1335U' -> 'i5-1335U'."""
-    name = re.sub(r"\((R|TM)\)|@.*|\bwith Radeon\b.*|\b\d+th Gen\b|\b\d+-Core\b|\b(Intel|AMD|Core|CPU|Processor)\b", " ",
-                  cpu_model)
+    name = re.sub(r"\((R|TM)\)|@.*|\bwith Radeon\b.*|\b\d+th Gen\b|\b\d+-Core\b|\b(Intel|AMD|Core|CPU|Processor)\b",
+                  " ", cpu_model)
     return re.sub(r"[^A-Za-z0-9.-]+", "-", name).strip("-") or "masina"
 
 
@@ -192,11 +193,24 @@ def default_solvers(cpu_model, with_cg):
     return solvers + (CG_SOLVERS if with_cg else [])
 
 
-def finished_matrices(out, commit):
-    """The matrices that the CSV already has from this version of the code."""
-    if not out.exists():
-        return set()
-    return {row["matrix"] for row in comparison_table.load(out) if row["git_commit"] == commit}
+def full_repeats(flops):
+    return next(count for limit, count in FULL_REPEATS if flops <= limit)
+
+
+def finished_matrices(out, commit, jobs):
+    """The matrices that a single run of this version of the code has measured with every solver and thread count in
+    jobs, ours with as many repeats as --full asks for. A short comparison made earlier does not count."""
+    runs = {}
+    for row in comparison_table.load(out) if out.exists() else ():
+        if row["git_commit"] == commit:
+            runs.setdefault((row["matrix"], row["run_id"]), []).append(row)
+    finished = set()
+    for (matrix, _), rows in runs.items():
+        repeats = collections.Counter((row["solver"], int(row["threads"])) for row in rows)
+        flops = max(float(row["flops"] or 0) if row["solver"] == "ours-cholesky" else 0.0 for row in rows)
+        if all(repeats[job] >= (full_repeats(flops) if job[0] == "ours-cholesky" else 1) for job in jobs):
+            finished.add(matrix)
+    return finished
 
 
 def parse_arguments():
@@ -308,8 +322,10 @@ def main():
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
+    jobs = [(solver, count) for solver in args.solvers for count in threads
+            if solver not in (MORE_THREADS_ONLY if count == 1 else ONE_THREAD_ONLY)]
     if args.full:
-        done = finished_matrices(out, machine["git_commit"]).intersection(matrices)
+        done = finished_matrices(out, machine["git_commit"], jobs).intersection(matrices)
         if done:
             print(f"Već izmjereno u {out}: {', '.join(m for m in matrices if m in done)}.")
         matrices = {name: spec for name, spec in matrices.items() if name not in done}
@@ -328,8 +344,6 @@ def main():
 
         for matrix, spec in matrices.items():
             first_row = len(rows)
-            jobs = [(solver, count) for solver in args.solvers for count in threads
-                    if solver not in (MORE_THREADS_ONLY if count == 1 else ONE_THREAD_ONLY)]
             problem, plan = None, {}
             if spec is None:
                 problem, status = f"nema je u {args.data_dir}", "skipped"
@@ -338,7 +352,7 @@ def main():
                 status, plan = "failed", name_values(text)
             size = {"matrix": matrix, **{key: plan.get(key, "") for key in ("n", "nnz", "scalar")}}
             flops = float(plan.get("flops", 0))
-            repeats = next(count for limit, count in FULL_REPEATS if flops <= limit) if args.full else args.repeat
+            repeats = full_repeats(flops) if args.full else args.repeat
             peaks = {solver: plan.get("peak_bytes", 0) for solver in args.solvers}
             for solver in set(LIBRARIES).intersection(args.solvers) if not problem else ():
                 text, failed = runner.run("--matrix", spec, "--plan", 1, solver=solver, threads=max(threads))
