@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <cstdlib>
 #include <cstdint>
 #include <limits>
 #include <new>
@@ -34,7 +33,7 @@ constexpr int kTries = 10;             // how many times, at most
 constexpr double kWorthTrying = 3e4;   // see split_scales
 constexpr double kLargestHalf = 0.66;  // of the total weight
 constexpr int kSweeps = 6;             // local searches per scale, at most
-static const std::int64_t kLeafRows = getenv("LEAF") ? atol(getenv("LEAF")) : 5000;  // pieces up to this size get minimum degree
+constexpr std::int64_t kLeafRows = 5000;  // pieces up to this size get minimum degree
 constexpr int kMaxDepth = 40;          // of the recursion, also when the halves are very uneven
 constexpr double kNoLimit = std::numeric_limits<double>::infinity();
 
