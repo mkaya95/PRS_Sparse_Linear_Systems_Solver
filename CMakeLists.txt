@@ -156,6 +156,22 @@ if(SSOLVE_CHOLMOD_DIR)
   # The old kind of run path also applies to the libraries CHOLMOD itself loads from that folder.
   target_link_libraries(ssolve_bench PRIVATE "${cholmod_lib}" "-Wl,--disable-new-dtags"
     "-Wl,-rpath-link,${SSOLVE_CHOLMOD_DIR}/lib" "-Wl,-rpath,${SSOLVE_CHOLMOD_DIR}/lib")
+  # The BLAS that comes with Eigen, with the part of LAPACK that CHOLMOD needs. scripts/compare.py preloads it on
+  # processors that are not Intel's, so that CHOLMOD does not depend on how fast MKL is there.
+  if(EXISTS "${SSOLVE_EIGEN_DIR}/blas/double.cpp" AND EXISTS "${SSOLVE_EIGEN_DIR}/lapack/double.cpp")
+    set(eigen_blas_sources "")
+    foreach(part IN ITEMS blas/double blas/complex_double blas/single blas/complex_single blas/xerbla lapack/double
+                          lapack/complex_double)
+      list(APPEND eigen_blas_sources "${SSOLVE_EIGEN_DIR}/${part}.cpp")
+    endforeach()
+    add_library(eigen_blas SHARED ${eigen_blas_sources})
+    target_include_directories(eigen_blas SYSTEM PRIVATE "${SSOLVE_EIGEN_DIR}" "${SSOLVE_EIGEN_DIR}/blas"
+      "${SSOLVE_EIGEN_DIR}/lapack")
+    target_compile_options(eigen_blas PRIVATE -w)
+    if(SSOLVE_OPENMP)
+      target_link_libraries(eigen_blas PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+  endif()
 endif()
 
 add_executable(bench_cg apps/bench_cg.cpp)
