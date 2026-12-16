@@ -6,28 +6,32 @@ Solver rješava `A·x = b`, gdje je `A` rijetka, simetrična (ili Hermitska) i p
 
 ## Rezultati
 
-Na svih 11 izmjerenih matrica naš solver je brži od najbržeg Eigenovog: 1,11–2,29 puta na jednoj niti i 1,26–2,26 puta na više niti. Naš rezidual je svuda ispod 10⁻¹⁵.
+Naš solver je na svih 11 izmjerenih matrica brži od najbržeg Eigenovog kad oba smiju koristiti više niti: 1,12–2,06 puta, u prosjeku 1,44. Na jednoj niti je brži na 10 matrica, do 1,43 puta, a na `pegase_6` je izjednačen. Prosjek je 1,22. Naš rezidual je svuda ispod 10⁻¹⁵.
 
 | Matrica | Redova | Eigen, 1 nit | Eigen, više niti | Naš, 1 nit | Naš, više niti | Odnos, 1 nit | Odnos, više niti |
 | --- | ---: | --- | --- | --- | --- | ---: | ---: |
-| `pegase_6` | 18.482 | 7,38 ms (SimplicialLDLT) | 13,9 ms (Pardiso, min. stepen, 2) | 5,75 ms | 5,84 ms (2) | **1,28×** | **1,26×** |
-| `pegase_2` | 18.482 | 20,8 ms* (Cholmod) | 20,6 ms* (Cholmod, 2) | 9,09 ms | 9,11 ms (4) | **2,29×** | **2,26×** |
-| `pegase_8` | 18.482 | 37,4 ms (Cholmod) | 39,0 ms (Cholmod, 2) | 28,4 ms | 25,4 ms (2) | **1,32×** | **1,47×** |
-| `ecology2` | 999.999 | 1,53 s* (Pardiso, min. stepen) | 1,25 s (Pardiso, min. stepen, 6) | 1,16 s | 764 ms (6) | **1,32×** | **1,63×** |
-| `apache2` | 715.176 | 9,36 s (Pardiso) | 6,28 s (Pardiso, 6) | 7,98 s | 4,48 s (6) | **1,17×** | **1,40×** |
-| `tmt_sym` | 726.713 | 3,07 s (Pardiso) | 2,32 s (Pardiso, min. stepen, 6) | 1,51 s | 1,20 s (6) | **2,03×** | **1,93×** |
-| `G3_circuit` | 1.585.478 | 8,28 s (Pardiso) | 6,94 s (Pardiso, 4) | 7,46 s* | 4,51 s (6) | **1,11×** | **1,54×** |
-| `hood` | 220.542 | 697 ms (Cholmod) | 693 ms (Cholmod, 2) | 564 ms | 368 ms (6) | **1,24×** | **1,89×** |
-| `thermal2` | 1.228.045 | 3,02 s (Cholmod) | 3,08 s (Cholmod, 2) | 2,50 s | 1,86 s (4) | **1,21×** | **1,62×** |
-| `inline_1` | 503.712 | 8,98 s (Cholmod) | 7,77 s (Pardiso, 6) | 7,61 s | 4,42 s (4) | **1,18×** | **1,76×** |
-| `ldoor` | 952.203 | 6,38 s (Cholmod) | 4,91 s (Pardiso, 6) | 5,28 s* | 2,84 s* (6) | **1,21×** | **1,73×** |
+| `pegase_2` | 18.482 | 12,7 ms (Cholmod, AMD) | 12,5 ms* (Cholmod, AMD, 6) | 10,1 ms | 9,69 ms (6) | **1,26×** | **1,30×** |
+| `pegase_6` | 18.482 | 7,04 ms (Cholmod, AMD) | 6,97 ms (Cholmod, 4) | 6,83 ms* | 6,25 ms (6) | **1,03×** | **1,12×** |
+| `pegase_8` | 18.482 | 36,2 ms (Cholmod) | 38,7 ms (Cholmod, 2) | 26,5 ms | 24,1 ms (2) | **1,37×** | **1,50×** |
+| `ecology2` | 999.999 | 1,26 s (Pardiso, AMD) | 1,02 s (Pardiso, AMD, 2) | 995 ms | 696 ms (4) | **1,27×** | **1,46×** |
+| `apache2` | 715.176 | 7,00 s (Cholmod, AMD) | 4,80 s (Pardiso, par. ND, 6) | 6,56 s | 3,99 s* (6) | **1,07×** | **1,20×** |
+| `tmt_sym` | 726.713 | 1,63 s (Cholmod, AMD) | 1,51 s (Cholmod, AMD, 2) | 1,31 s | 1,03 s (6) | **1,25×** | **1,47×** |
+| `G3_circuit` | 1.585.478 | 7,18 s (Pardiso) | 4,41 s (Pardiso, par. ND, 6) | 6,40 s | 3,82 s (6) | **1,12×** | **1,15×** |
+| `hood` | 220.542 | 526 ms (Cholmod, AMD) | 512 ms (Cholmod, 2) | 368 ms* | 248 ms* (6) | **1,43×** | **2,06×** |
+| `thermal2` | 1.228.045 | 2,49 s (Cholmod) | 2,49 s (Cholmod, 2) | 2,08 s | 1,59 s* (6) | **1,19×** | **1,57×** |
+| `inline_1` | 503.712 | 6,87 s (Cholmod) | 5,24 s* (Pardiso, par. ND, 6) | 5,26 s | 3,28 s (6) | **1,30×** | **1,60×** |
+| `ldoor` | 952.203 | 4,01 s (Cholmod, AMD) | 3,36 s (Pardiso, par. ND, 6) | 3,33 s | 2,01 s (6) | **1,20×** | **1,67×** |
 
-Vrijeme je cijelo rješavanje, od matrice do `x`. „Više niti“ je najbolje od 2, 4 i 6 niti, a u zagradi je broj niti. Zadnja kolona poredi naš solver sa najbržim Eigenovim uopšte, i kad je to onaj na jednoj niti. Uz zvjezdicu su se dva prolaza mjerenja razlikovala više od 10%. Prve tri matrice su profesorove. `pegase_2` i `pegase_8` su kompleksne, a `pegase_6` nema imaginarni dio, pa je svi solveri rješavaju kao realnu.
+Vrijeme je cijelo rješavanje, od matrice do `x`. „Više niti“ je najbolje od 2, 4 i 6 niti, a u zagradi je broj niti. Zadnja kolona poredi naš solver sa najbržim Eigenovim uopšte, i kad je to onaj na jednoj niti. Prosjeci su geometrijske sredine. Uz zvjezdicu su se dva prolaza mjerenja razlikovala više od 10%. AMD je minimalni stepen, a „par. ND“ paralelni nested dissection iz MKL-a. Prve tri matrice su profesorove. `pegase_2` i `pegase_8` su kompleksne, a `pegase_6` nema imaginarni dio, pa je svi solveri rješavaju kao realnu.
 
-Gdje Eigen ostaje brži:
+Gdje Eigen nije sporiji:
 
-- **Ista struktura, nove vrijednosti.** Na velikim matricama dio prednosti dolazi iz analize. Kad je ona već urađena, pa ostaju faktorizacija i rješavanje, CHOLMOD-u na jednoj niti treba 12–19% manje vremena na `apache2`, `inline_1` i `ldoor`. Na dvije i više niti smo i tada brži.
-- **Mala matrica i šest niti.** Na `pegase_6` je sa 6 niti Eigenov SimplicialLDLT na jednoj niti brži za oko 5%. Za profesorove matrice su dovoljne jedna ili dvije niti.
+- **`pegase_6` na jednoj niti.** Razlika je 3%, što je u granicama šuma. Tu smo praktično izjednačeni.
+- **Ista struktura, nove vrijednosti.** Dio prednosti dolazi iz naše brže analize. Kad je ona već urađena, CHOLMOD-u na jednoj niti treba 13% manje vremena na `inline_1`, a na `ldoor` i `tmt_sym` smo izjednačeni. Na više niti smo i tada brži na svim matricama.
+
+Zašto poredimo sa bibliotekama koje Eigen poziva, a ne samo sa njegovim kodom: Eigenov vlastiti `SimplicialLLT` radi broj po broj, bez gustih blokova, pa je na `apache2` sporiji od našeg solvera 29 puta. Pošteno poređenje je ono sa CHOLMOD-om i MKL PARDISO-m, i to sa redoslijedom koji im na toj matrici najviše odgovara.
+
+Ranija verzija ove tabele je pokazivala veće odnose, do 2,29 puta na `pegase_2`. CHOLMOD tada nije radio u najbržem načinu, Eigenu se mjerilo i kopiranje matrice u njegov format, a velike memorijske stranice je dobijao samo naš solver. To je ispravljeno, a `./run.sh provjera` ponavlja poređenje u programu koji se može pročitati za par minuta.
 
 Mjereno je na laptopu (Intel i5-1335U, 8 GB memorije za WSL2, GCC 13.3, Eigen 5.0.1, MKL 2026.0.2, CHOLMOD 5.2.0). `Emilia_923` i `audikw_1` su preskočene jer nijednom solveru ne staju u memoriju. Laptop ima samo dva brza jezgra, pa se ubrzanje po nitima na njemu ne vidi dobro. Za to treba mjerenje na jačoj mašini.
 
