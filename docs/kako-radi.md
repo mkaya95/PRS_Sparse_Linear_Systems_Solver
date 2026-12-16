@@ -11,7 +11,7 @@ Repozitorij ima dva solvera za `A·x = b`, gdje je `A` rijetka, simetrična (ili
 | Kad je bolji | teške i srednje velike matrice, više desnih strana | ogromne matrice čiji `L` ne stane u memoriju |
 | Kod | `src/cholesky/`, `include/ssolve/cholesky.hpp` | `include/ssolve/cg.hpp`, `src/backends/` |
 
-Za poređenje sa Eigenom koristimo direktni solver. Dvije od tri profesorove `pegase` matrice su kompleksne, a naš CG radi samo sa realnim. Sve tri su loše uslovljene, pa i Eigenovom CG-u teško konvergiraju.
+Za poređenje sa Eigenom koristimo direktni solver. Profesorove `pegase` matrice su loše uslovljene, pa CG na njima treba previše iteracija. Na i5-1335U naš CG (RCM + IC(0)) za `pegase_6` treba 0,38 s, za `pegase_2` 7,8 s, a na `pegase_8` ne stigne do 1e-10 ni poslije 2n iteracija. Direktni solver ih riješi za 6, 9 i 28 ms. Poređenje pravi `./run.sh bench --quick --cg`.
 
 ## Direktni solver
 
