@@ -7,6 +7,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <new>
+#include <utility>
+#include <vector>
 
 #if defined(__linux__)
 #include <sys/mman.h>
@@ -25,5 +28,38 @@ inline void use_huge_pages(void* data, std::size_t bytes) {
   (void)bytes;
 #endif
 }
+
+// A vector for the arrays with an entry per entry of the matrix. It asks for huge pages, and resize() leaves new
+// entries uninitialized, so that the memory is not written twice.
+template <class T>
+struct LargeAllocator {
+  using value_type = T;
+  static constexpr std::align_val_t kAlignment{64};
+
+  LargeAllocator() = default;
+  template <class U>
+  LargeAllocator(const LargeAllocator<U>&) {}
+
+  T* allocate(std::size_t count) {
+    void* const data = ::operator new(count * sizeof(T), kAlignment);
+    use_huge_pages(data, count * sizeof(T));
+    return static_cast<T*>(data);
+  }
+  void deallocate(T* data, std::size_t) { ::operator delete(data, kAlignment); }
+
+  template <class U>
+  void construct(U* at) {
+    ::new (static_cast<void*>(at)) U;
+  }
+  template <class U, class... Args>
+  void construct(U* at, Args&&... args) {
+    ::new (static_cast<void*>(at)) U(std::forward<Args>(args)...);
+  }
+
+  friend bool operator==(const LargeAllocator&, const LargeAllocator&) { return true; }
+  friend bool operator!=(const LargeAllocator&, const LargeAllocator&) { return false; }
+};
+template <class T>
+using LargeVector = std::vector<T, LargeAllocator<T>>;
 
 }  // namespace ssolve::cholesky

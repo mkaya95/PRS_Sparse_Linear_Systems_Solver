@@ -63,9 +63,9 @@ struct Tile<double> {
       for (int j = columns; j < kColumns; ++j) to[j] = 0.0;
     }
   }
-  // C(0:rows, 0:columns) -= the product of a strip of A and a strip of B.
+  // C(0:rows, 0:columns) -= the product of a strip of A and a strip of B. With fresh, C is taken as zero.
   static void update(Index depth, const double* a, const double* b, double* c, std::int64_t ldc, int rows,
-                     int columns) {
+                     int columns, bool fresh) {
     Vector sum[kColumns][kVectors] = {};
     for (Index p = 0; p < depth; ++p, a += kRows, b += kColumns) {
       Vector strip[kVectors];
@@ -79,14 +79,16 @@ struct Tile<double> {
     }
     if (rows == kRows) {
       for (int j = 0; j < columns; ++j, c += ldc) {
-        for (int v = 0; v < kVectors; ++v) store(c + v * kLanes, load(c + v * kLanes) - sum[j][v]);
+        for (int v = 0; v < kVectors; ++v) {
+          store(c + v * kLanes, (fresh ? Vector{} : load(c + v * kLanes)) - sum[j][v]);
+        }
       }
       return;
     }
     for (int j = 0; j < columns; ++j, c += ldc) {
       double part[kRows];
       for (int v = 0; v < kVectors; ++v) store(part + v * kLanes, sum[j][v]);
-      for (int i = 0; i < rows; ++i) c[i] -= part[i];
+      for (int i = 0; i < rows; ++i) c[i] = (fresh ? 0.0 : c[i]) - part[i];
     }
   }
 };
@@ -122,7 +124,7 @@ struct Tile<Complex> {
     }
   }
   static void update(Index depth, const double* a, const double* b, Complex* c, std::int64_t ldc, int rows,
-                     int columns) {
+                     int columns, bool fresh) {
     Vector re[kColumns][kVectors] = {}, im[kColumns][kVectors] = {};
     for (Index p = 0; p < depth; ++p, a += 2 * kRows, b += 2 * kColumns) {
       Vector a_re[kVectors], a_im[kVectors];
@@ -150,8 +152,8 @@ struct Tile<Complex> {
       }
       double* to = reinterpret_cast<double*>(c);
       for (int i = 0; i < rows; ++i) {
-        to[2 * i] -= part_re[i];
-        to[2 * i + 1] -= part_im[i];
+        to[2 * i] = (fresh ? 0.0 : to[2 * i]) - part_re[i];
+        to[2 * i + 1] = (fresh ? 0.0 : to[2 * i + 1]) - part_im[i];
       }
     }
   }
@@ -161,10 +163,11 @@ constexpr Index kDepth = 256;  // columns of A and B copied at once: a strip of 
 constexpr Index kRowsCopied = 192;  // rows of A copied at once: they stay in the L2 cache
 
 // C -= A·Bᴴ, with C of size rows x columns and A and B of `depth` columns. With lower_only, C is the part of a
-// matrix whose diagonal starts at C(0, 0), and entries above the diagonal may be left unfinished.
+// matrix whose diagonal starts at C(0, 0), and entries above the diagonal may be left unfinished. With fresh, C has
+// no values yet and becomes -A·Bᴴ. That needs depth > 0.
 template <class Scalar>
 void subtract_product(Index rows, Index columns, Index depth, const Scalar* a, std::int64_t lda, const Scalar* b,
-                      std::int64_t ldb, Scalar* c, std::int64_t ldc, bool lower_only = false) {
+                      std::int64_t ldb, Scalar* c, std::int64_t ldc, bool lower_only = false, bool fresh = false) {
   using T = Tile<Scalar>;
   if (rows <= 0 || columns <= 0 || depth <= 0) return;
   static thread_local std::vector<double> a_copy, b_copy;
@@ -194,7 +197,7 @@ void subtract_product(Index rows, Index columns, Index depth, const Scalar* a, s
         for (Index i = first; i < i1; i += T::kRows) {
           T::update(k, a_copy.data() + static_cast<std::size_t>(i - i0) * k * T::kReals, strip,
                     c + i + static_cast<std::int64_t>(j) * ldc, ldc,
-                    static_cast<int>(std::min<Index>(T::kRows, i1 - i)), width);
+                    static_cast<int>(std::min<Index>(T::kRows, i1 - i)), width, fresh && p == 0);
         }
       }
     }
@@ -248,11 +251,133 @@ inline Complex dot(Index n, const Complex* x, const Complex* y) {
   return {re, im};
 }
 
+// The products of a triangular solve: y -= A·x and x -= Aᴴ·y, for A of `rows` x `columns`. Reading the factor from
+// memory is most of the time of a solve, so each pass over y uses kAtOnce columns.
+constexpr int kAtOnce = 4;
+
+inline void subtract_columns(Index rows, const double* a, std::int64_t lda, const double* x, double* y) {
+  const double *a0 = a, *a1 = a + lda, *a2 = a + 2 * lda, *a3 = a + 3 * lda;
+  const double x0 = x[0], x1 = x[1], x2 = x[2], x3 = x[3];
+#pragma omp simd
+  for (Index i = 0; i < rows; ++i) y[i] -= a0[i] * x0 + a1[i] * x1 + a2[i] * x2 + a3[i] * x3;
+}
+inline void subtract_columns(Index rows, const Complex* a, std::int64_t lda, const Complex* x, Complex* y) {
+  for (int j = 0; j < kAtOnce; ++j) subtract_scaled(rows, a + j * lda, x[j], y);
+}
+inline void subtract_dots(Index rows, const double* a, std::int64_t lda, const double* y, double* x) {
+  const double *a0 = a, *a1 = a + lda, *a2 = a + 2 * lda, *a3 = a + 3 * lda;
+  double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+#pragma omp simd reduction(+ : s0, s1, s2, s3)
+  for (Index i = 0; i < rows; ++i) {
+    s0 += a0[i] * y[i];
+    s1 += a1[i] * y[i];
+    s2 += a2[i] * y[i];
+    s3 += a3[i] * y[i];
+  }
+  x[0] -= s0;
+  x[1] -= s1;
+  x[2] -= s2;
+  x[3] -= s3;
+}
+inline void subtract_dots(Index rows, const Complex* a, std::int64_t lda, const Complex* y, Complex* x) {
+  for (int j = 0; j < kAtOnce; ++j) x[j] -= dot(rows, a + j * lda, y);
+}
+
+// For the trapezoid L of `columns` columns, lower triangular on top: x(0:columns) := L11⁻¹·x(0:columns), and the
+// rest of x minus L21 times that.
+template <class Scalar>
+void solve_forward(Index rows, Index columns, const Scalar* l, std::int64_t ldl, Scalar* x) {
+  for (Index j = 0; j < columns; j += kAtOnce) {
+    const Index end = std::min<Index>(j + kAtOnce, columns);
+    for (Index p = j; p < end; ++p) {
+      x[p] *= 1.0 / real_part(l[p + p * ldl]);
+      for (Index i = p + 1; i < end; ++i) x[i] -= times(l[i + p * ldl], x[p]);
+    }
+    if (end - j == kAtOnce) {
+      subtract_columns(rows - end, l + end + j * ldl, ldl, x + j, x + end);
+    } else {
+      for (Index p = j; p < end; ++p) subtract_scaled(rows - end, l + end + p * ldl, x[p], x + end);
+    }
+  }
+}
+// The other way: x(0:columns) := L11⁻ᴴ·(x(0:columns) - L21ᴴ·x(columns:rows)).
+template <class Scalar>
+void solve_backward(Index rows, Index columns, const Scalar* l, std::int64_t ldl, Scalar* x) {
+  for (Index j = (columns - 1) / kAtOnce * kAtOnce; j >= 0; j -= kAtOnce) {
+    const Index end = std::min<Index>(j + kAtOnce, columns);
+    if (end - j == kAtOnce) {
+      subtract_dots(rows - end, l + end + j * ldl, ldl, x + end, x + j);
+    } else {
+      for (Index p = j; p < end; ++p) x[p] -= dot(rows - end, l + end + p * ldl, x + end);
+    }
+    for (Index p = end - 1; p >= j; --p) {
+      for (Index i = p + 1; i < end; ++i) x[p] -= times(conjugate(l[i + p * ldl]), x[i]);
+      x[p] *= 1.0 / real_part(l[p + p * ldl]);
+    }
+  }
+}
+
 constexpr Index kSmallest = 8;  // blocks of at most this many columns are handled column by column
 
 inline Index first_half(Index n) {
   const Index half = (n / 2 + kSmallest - 1) / kSmallest * kSmallest;
   return half < n ? half : n - kSmallest;
+}
+
+// B := B · L⁻ᴴ for at most kSmallest columns. Every few rows are independent of the others and go through all the
+// columns at once, so that the values stay in registers.
+inline void solve_few_columns(Index rows, Index n, const double* l, std::int64_t ldl, double* b, std::int64_t ldb) {
+  double inverse[kSmallest];
+  for (Index j = 0; j < n; ++j) inverse[j] = 1.0 / l[j + j * ldl];
+  Index i = 0;
+  for (; i + kLanes <= rows; i += kLanes) {
+    Vector x[kSmallest];
+    for (Index j = 0; j < n; ++j) {
+      Vector sum = load(b + i + j * ldb);
+      for (Index p = 0; p < j; ++p) sum -= x[p] * l[j + p * ldl];
+      x[j] = sum * inverse[j];
+      store(b + i + j * ldb, x[j]);
+    }
+  }
+  for (; i < rows; ++i) {
+    for (Index j = 0; j < n; ++j) {
+      double sum = b[i + j * ldb];
+      for (Index p = 0; p < j; ++p) sum -= b[i + p * ldb] * l[j + p * ldl];
+      b[i + j * ldb] = sum * inverse[j];
+    }
+  }
+}
+inline void solve_few_columns(Index rows, Index n, const Complex* l, std::int64_t ldl, Complex* b, std::int64_t ldb) {
+  double inverse[kSmallest];
+  for (Index j = 0; j < n; ++j) inverse[j] = 1.0 / l[j + j * ldl].real();
+  for (Index i = 0; i < rows; i += kLanes) {
+    const int count = static_cast<int>(std::min<Index>(kLanes, rows - i));
+    Vector re[kSmallest], im[kSmallest];
+    for (Index j = 0; j < n; ++j) {
+      double* const at = reinterpret_cast<double*>(b + i + j * ldb);
+      double part_re[kLanes] = {}, part_im[kLanes] = {};
+      for (int k = 0; k < count; ++k) {
+        part_re[k] = at[2 * k];
+        part_im[k] = at[2 * k + 1];
+      }
+      Vector sum_re = load(part_re), sum_im = load(part_im);
+      for (Index p = 0; p < j; ++p) {  // x(p) · conj(l)
+        const double l_re = l[j + p * ldl].real(), l_im = l[j + p * ldl].imag();
+        sum_re -= re[p] * l_re;
+        sum_im -= im[p] * l_re;
+        sum_re -= im[p] * l_im;
+        sum_im += re[p] * l_im;
+      }
+      re[j] = sum_re * inverse[j];
+      im[j] = sum_im * inverse[j];
+      store(part_re, re[j]);
+      store(part_im, im[j]);
+      for (int k = 0; k < count; ++k) {
+        at[2 * k] = part_re[k];
+        at[2 * k + 1] = part_im[k];
+      }
+    }
+  }
 }
 
 // B := B · L⁻ᴴ, with B of size rows x n and L lower triangular.
@@ -266,12 +391,7 @@ void solve_from_right(Index rows, Index n, const Scalar* l, std::int64_t ldl, Sc
     solve_from_right(rows, n - half, l + half + half * ldl, ldl, b + half * ldb, ldb);
     return;
   }
-  for (Index j = 0; j < n; ++j) {
-    Scalar* column = b + j * ldb;
-    for (Index p = 0; p < j; ++p) subtract_scaled(rows, b + p * ldb, conjugate(l[j + p * ldl]), column);
-    const double inverse = 1.0 / real_part(l[j + j * ldl]);
-    for (Index i = 0; i < rows; ++i) column[i] *= inverse;
-  }
+  solve_few_columns(rows, n, l, ldl, b, ldb);
 }
 
 // Replaces the lower triangle of A by L with A = L·Lᴴ. Returns -1, or the first column whose pivot is not

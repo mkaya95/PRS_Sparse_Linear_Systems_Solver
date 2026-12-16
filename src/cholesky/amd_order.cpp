@@ -14,6 +14,9 @@
 //   - indistinguishable variables: two variables with equal lists stay equal, so they become one
 //     "supervariable" with a weight. They are found by comparing variables with equal hashes;
 //   - mass elimination: a variable left with no neighbours outside L(p) can be eliminated with p.
+//
+// Halo vertices are variables like the others, except that they are never in a degree list, are not eliminated with
+// a pivot and only merge with each other.
 #include "amd_order.hpp"
 
 #include <algorithm>
@@ -30,8 +33,9 @@ constexpr Index kNone = -1;
 
 class MinimumDegree {
  public:
-  explicit MinimumDegree(const Graph& graph)
-      : MinimumDegree(graph, graph.size(), std::accumulate(graph.weight.begin(), graph.weight.end(), Index{0})) {}
+  MinimumDegree(const Graph& graph, Index halo)
+      : MinimumDegree(graph, graph.size(), halo,
+                      std::accumulate(graph.weight.begin(), graph.weight.end(), Index{0})) {}
 
   std::vector<Index> run() {
     set_dense_rows_aside();
@@ -59,9 +63,10 @@ class MinimumDegree {
   }
 
  private:
-  MinimumDegree(const Graph& graph, Index n, Index rows)
-      : n_(n), rows_(rows), start_(graph.ptr.begin(), graph.ptr.end() - 1), length_(n, 0), elements_(n, 0),
-        weight_(graph.weight), degree_(n, 0), seen_(n, 1), bucket_(static_cast<std::size_t>(rows) + 1, kNone),
+  MinimumDegree(const Graph& graph, Index n, Index halo, Index rows)
+      : n_(n), inner_(n - halo), rows_(rows), start_(graph.ptr.begin(), graph.ptr.end() - 1), length_(n, 0),
+        elements_(n, 0), weight_(graph.weight), degree_(n, 0), seen_(n, 1),
+        bucket_(static_cast<std::size_t>(rows) + 1, kNone),
         next_(n, kNone), previous_(n, kNone), hash_head_(n, kNone), member_next_(n, kNone), member_last_(n),
         is_list_owner_(n, 1), absorbed_by_(n, kNone) {
     // A new element needs up to n free entries, and the live lists never outgrow the original ones: each new
@@ -83,8 +88,9 @@ class MinimumDegree {
   // it goes last, as the paper suggests.
   void set_dense_rows_aside() {
     const double limit = std::max(16.0, 10.0 * std::sqrt(static_cast<double>(rows_)));
-    active_ = rows_;
-    for (Index i = 0; i < n_; ++i) {
+    halo_rows_ = std::accumulate(weight_.begin() + inner_, weight_.end(), Index{0});
+    active_ = rows_ - halo_rows_;
+    for (Index i = 0; i < inner_; ++i) {
       if (degree_[i] > limit) {
         active_ -= weight_[i];
         weight_[i] = 0;
@@ -96,8 +102,9 @@ class MinimumDegree {
     }
   }
 
-  // Variables of equal degree form a doubly linked list.
+  // Variables of equal degree form a doubly linked list. Those of the halo are in none.
   void link(Index i) {
+    if (i >= inner_) return;
     const Index d = degree_[i];
     next_[i] = bucket_[d];
     previous_[i] = kNone;
@@ -106,6 +113,7 @@ class MinimumDegree {
     smallest_ = std::min(smallest_, d);
   }
   void unlink(Index i) {
+    if (i >= inner_) return;
     if (previous_[i] != kNone) {
       next_[previous_[i]] = next_[i];
     } else {
@@ -175,7 +183,7 @@ class MinimumDegree {
       for (std::int64_t k = to; k < end; ++k) collect(lists_[k], to);
       length_[pivot] = static_cast<Index>(to - start_[pivot]);
     } else {
-      const Index longest = std::min(n_, active_ - eliminated_);  // that L(pivot) can be
+      const Index longest = std::min(n_, active_ - eliminated_ + halo_rows_);  // that L(pivot) can be
       if (free_ + longest > static_cast<std::int64_t>(lists_.size())) compact();
       const std::int64_t first = free_;
       std::int64_t to = first;
@@ -239,7 +247,7 @@ class MinimumDegree {
       hash += static_cast<std::uint64_t>(j);
       lists_[to++] = j;
     }
-    if (outside == 0) {
+    if (outside == 0 && i < inner_) {
       const Index w = -weight_[i];
       element_weight_ -= w;
       eliminated_ += w;
@@ -269,7 +277,7 @@ class MinimumDegree {
       for (std::int64_t k = start_[i] + 1; k < start_[i] + length_[i]; ++k) seen_[lists_[k]] = stamp_;
       Index before = i;
       for (Index j = next_[i]; j != kNone; j = next_[j]) {
-        bool equal = length_[j] == length_[i] && elements_[j] == elements_[i];
+        bool equal = length_[j] == length_[i] && elements_[j] == elements_[i] && (j < inner_) == (i < inner_);
         for (std::int64_t k = start_[j] + 1; equal && k < start_[j] + length_[j]; ++k) {
           equal = seen_[lists_[k]] == stamp_;
         }
@@ -301,7 +309,7 @@ class MinimumDegree {
       if (weight_[i] < 0 && hash_head_[previous_[i]] != kNone) merge_equal_variables(previous_[i]);
     }
 
-    const Index remaining = active_ - eliminated_;
+    const Index remaining = active_ - eliminated_ + halo_rows_;
     std::int64_t to = first;
     for (std::int64_t k = first; k < last; ++k) {
       const Index i = lists_[k];
@@ -321,8 +329,9 @@ class MinimumDegree {
   }
 
   Index n_;                          // vertices
+  Index inner_;                      // of them, those before the halo
   Index rows_;                       // the sum of their weights
-  std::vector<Index> lists_;
+  LargeVector<Index> lists_;
   std::int64_t free_ = 0;            // first unused entry of lists_
   std::vector<std::int64_t> start_;
   std::vector<Index> length_, elements_;
@@ -337,7 +346,8 @@ class MinimumDegree {
   std::vector<char> is_list_owner_;
   std::vector<Index> absorbed_by_;   // of an element: the pivot
   std::vector<Index> dense_;
-  Index active_ = 0;                 // rows that are not dense
+  Index halo_rows_ = 0;
+  Index active_ = 0;                 // rows to eliminate that are not dense
   Index eliminated_ = 0;
   Index smallest_ = 0;
   Index element_weight_ = 0;         // weight of L(pivot)
@@ -346,9 +356,9 @@ class MinimumDegree {
 
 }  // namespace
 
-std::vector<Index> amd_order(const Graph& graph) {
-  if (graph.size() == 0) return {};
-  return MinimumDegree(graph).run();
+std::vector<Index> amd_order(const Graph& graph, Index halo) {
+  if (graph.size() == halo) return {};
+  return MinimumDegree(graph, halo).run();
 }
 
 }  // namespace ssolve::cholesky

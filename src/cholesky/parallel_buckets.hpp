@@ -19,6 +19,7 @@ class ParallelBuckets {
     // Each thread counts on its own. More of these counters than entries would cost more than they save.
     const std::int64_t nnz = col_ptr[n];
     const int parts = static_cast<int>(std::clamp<std::int64_t>(n == 0 ? 1 : nnz / n, 1, std::max(threads, 1)));
+    threads_ = parts > 1 ? threads : 1;
     first_.resize(static_cast<std::size_t>(parts) + 1, n);
     for (int p = 0; p < parts; ++p) {
       first_[p] = static_cast<Index>(std::lower_bound(col_ptr, col_ptr + n, nnz * p / parts) - col_ptr);
@@ -31,7 +32,7 @@ class ParallelBuckets {
   template <class Body>
   std::vector<std::int64_t> count(const Body& body) {
     const int parts = static_cast<int>(used_.size());
-#pragma omp parallel for num_threads(parts) schedule(static, 1) if (parts > 1)
+#pragma omp parallel for num_threads(threads_) schedule(static, 1) if (parts > 1)
     for (int p = 0; p < parts; ++p) {
       Index* const used = used_[p].data();
       std::fill(used, used + n_, 0);
@@ -55,7 +56,7 @@ class ParallelBuckets {
   template <class Body>
   void fill(const Body& body) {
     const int parts = static_cast<int>(used_.size());
-#pragma omp parallel for num_threads(parts) schedule(static, 1) if (parts > 1)
+#pragma omp parallel for num_threads(threads_) schedule(static, 1) if (parts > 1)
     for (int p = 0; p < parts; ++p) {
       Index* const used = used_[p].data();
       for (Index j = first_[p]; j < first_[p + 1]; ++j) {
@@ -66,6 +67,7 @@ class ParallelBuckets {
 
  private:
   Index n_;
+  int threads_;  // the size of the team: changing it from one loop to the next would cost more than idle threads
   std::vector<Index> first_;                // part p has the columns first_[p] .. first_[p + 1] - 1
   std::vector<AlignedArray<Index>> used_;   // of part p, by bucket
   std::vector<std::int64_t> start_;

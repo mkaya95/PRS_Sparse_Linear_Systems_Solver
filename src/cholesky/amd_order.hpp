@@ -12,6 +12,10 @@ namespace ssolve::cholesky {
 
 // order[k] is the vertex to eliminate k-th. Vertices that depend on each other are close in it: it goes through
 // the tree of the eliminations subtree by subtree, so what follows finds its data in the caches.
-std::vector<Index> amd_order(const Graph& graph);
+//
+// The last `halo` vertices are only there to be counted as neighbours. They are not in the order. For a piece of
+// a larger graph they are its neighbours outside, which fill in with it although they are eliminated later
+// (F. Pellegrini, J. Roman, P. Amestoy, Concurrency: Practice and Experience 12(2-3), 2000).
+std::vector<Index> amd_order(const Graph& graph, Index halo = 0);
 
 }  // namespace ssolve::cholesky

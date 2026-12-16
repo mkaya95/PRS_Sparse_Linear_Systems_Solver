@@ -18,9 +18,10 @@ namespace ssolve::cholesky {
 // graph.weight[order[k]] rows, which are consecutive columns of L and a chain in the tree of the rows.
 struct Elimination {
   std::vector<Index> order;     // order[k] is the vertex eliminated in step k
-  std::vector<Index> position;  // its inverse
   std::vector<Index> parent;    // of step k, -1 for a root
   std::vector<Index> count;     // entries of the first column of step k in L, the diagonal included
+  std::vector<std::int64_t> later_ptr;  // the neighbours of step k in the graph that are eliminated after it:
+  LargeVector<Index> later;             // the steps later[later_ptr[k]] .. later[later_ptr[k + 1] - 1]
   double entries = 0.0;         // of L
   double squares = 0.0;         // Σ (entries of a column)², the multiply-adds of the factorization
 };
@@ -70,8 +71,8 @@ RowElimination by_rows(const CompressedGraph& graph, const Elimination& steps);
 // One triangle of P A Pᵀ by columns, not sorted inside a column. Row i of A becomes row new_index[i].
 struct PermutedTriangle {
   std::vector<std::int64_t> ptr;
-  std::vector<Index> index;           // row indices
-  std::vector<std::int64_t> source;   // which value of A: entry k, or the conjugate of entry -k - 1
+  LargeVector<Index> index;           // row indices
+  LargeVector<std::int64_t> source;   // which value of A: entry k, or the conjugate of entry -k - 1
 };
 enum class Triangle { Upper, Lower };
 PermutedTriangle permute_triangle(Index n, const std::int64_t* col_ptr, const Index* row,

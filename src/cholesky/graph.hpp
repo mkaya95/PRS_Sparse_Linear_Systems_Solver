@@ -5,13 +5,14 @@
 #include <cstdint>
 #include <vector>
 
+#include "huge_pages.hpp"
 #include "ssolve/matrix.hpp"
 
 namespace ssolve::cholesky {
 
 struct Graph {
   std::vector<std::int64_t> ptr;  // the neighbours of v are adj[ptr[v]] .. adj[ptr[v + 1] - 1]
-  std::vector<Index> adj;
+  LargeVector<Index> adj;
   std::vector<Index> weight;      // how many rows v stands for
 
   Index size() const { return static_cast<Index>(weight.size()); }

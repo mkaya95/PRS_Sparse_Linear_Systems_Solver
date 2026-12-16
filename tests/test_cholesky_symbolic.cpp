@@ -145,6 +145,62 @@ TEST(amd_survives_lists_that_need_compacting) {
   }
 }
 
+// The graph with its last `halo` vertices removed.
+Graph without_last(const Graph& g, Index halo) {
+  Graph out;
+  out.ptr.push_back(0);
+  for (Index v = 0; v < g.size() - halo; ++v) {
+    for (std::int64_t k = g.ptr[v]; k < g.ptr[v + 1]; ++k) {
+      if (g.adj[k] < g.size() - halo) out.adj.push_back(g.adj[k]);
+    }
+    out.ptr.push_back(static_cast<std::int64_t>(out.adj.size()));
+    out.weight.push_back(g.weight[v]);
+  }
+  return out;
+}
+
+TEST(amd_leaves_the_halo_out_of_the_order) {
+  std::mt19937 rng(8);
+  for (int trial = 0; trial < 300; ++trial) {
+    const Index n = 1 + rng() % 60, halo = rng() % (n + 1);
+    Graph g = graph(random_pattern(rng, n, 0.01 * (rng() % 40)));
+    for (Index v = 0; v < n; ++v) g.weight[v] = 1 + rng() % 3;
+    CHECK(is_permutation_of_rows(amd_order(g, halo), n - halo));
+  }
+}
+
+TEST(amd_fills_in_less_when_it_sees_the_halo) {
+  // Square grids whose border is eliminated last, as the pieces of a nested dissection are.
+  double seen = 0.0, ignored = 0.0;
+  for (const Index side : {20, 30, 40, 50}) {
+    std::vector<Index> number(static_cast<std::size_t>(side) * side);
+    Index inner = 0, last = side * side;
+    const Index border = 4 * (side - 1);
+    for (Index i = 0; i < side * side; ++i) {
+      const Index r = i / side, c = i % side;
+      number[i] = r == 0 || c == 0 || r == side - 1 || c == side - 1 ? --last : inner++;
+    }
+    Triplets<double> t;
+    t.n = side * side;
+    for (Index i = 0; i < t.n; ++i) {
+      t.add(number[i], number[i], 8.0);
+      for (const Index j : {i % side + 1 < side ? i + 1 : i, i + side < t.n ? i + side : i}) {
+        if (j == i) continue;
+        t.add(number[i], number[j], -1.0);
+        t.add(number[j], number[i], -1.0);
+      }
+    }
+    const Graph g = graph(lower_from_triplets(t));
+    const auto squares = [&](std::vector<Index> order) {
+      for (Index v = t.n - border; v < t.n; ++v) order.push_back(v);
+      return eliminate(g, order).squares;
+    };
+    seen += squares(amd_order(g, border));
+    ignored += squares(amd_order(without_last(g, border)));
+  }
+  CHECK(seen < 0.95 * ignored);
+}
+
 // The shapes that are awkward to split: no edges, several parts, one vertex next to all others, all edges.
 std::vector<LowerCsc<double>> shapes_to_split() {
   std::vector<LowerCsc<double>> all;
@@ -258,7 +314,16 @@ TEST(tree_and_counts_match_a_dense_elimination) {
     std::shuffle(vertices.begin(), vertices.end(), rng);
     const Elimination steps = eliminate(small.graph, vertices);
     CHECK(is_permutation_of_rows(steps.order, small.graph.size()));
-    CHECK(steps.position == inverse(steps.order));
+    const std::vector<Index> position = inverse(steps.order);
+    for (Index k = 0; k < small.graph.size(); ++k) {
+      const Index v = steps.order[k];
+      std::multiset<Index> later;
+      for (std::int64_t p = small.graph.ptr[v]; p < small.graph.ptr[v + 1]; ++p) {
+        if (position[small.graph.adj[p]] > k) later.insert(position[small.graph.adj[p]]);
+      }
+      const auto first = steps.later.begin();
+      CHECK(later == std::multiset<Index>(first + steps.later_ptr[k], first + steps.later_ptr[k + 1]));
+    }
     if (small.member.empty()) {
       const std::vector<std::set<Index>> before = dense_structure(a, vertices), after = dense_structure(a, steps.order);
       std::size_t fill_before = 0, fill_after = 0;
