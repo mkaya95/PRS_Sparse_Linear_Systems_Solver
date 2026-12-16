@@ -1397,6 +1397,7 @@ class Compare(unittest.TestCase):
         after = comparison_table.load(self.out)
         self.assertEqual(after[:len(before)], before)
         self.assertEqual({row["matrix"] for row in after[len(before):]}, {"druga"})
+        self.assertEqual(self.compare("--where").stdout.strip(), str(self.out.parent))
 
     def test_another_csv_is_not_appended_to(self):
         self.out.parent.mkdir()

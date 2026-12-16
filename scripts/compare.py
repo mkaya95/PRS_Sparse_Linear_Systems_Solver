@@ -215,6 +215,7 @@ def parse_arguments():
     parser.add_argument("--repeat", type=int, default=8, help="repeats of every combination, over both passes")
     parser.add_argument("--timeout", type=float, default=3600, help="seconds one process may take")
     parser.add_argument("--machine", default=None, help="name of this machine; default from its processor")
+    parser.add_argument("--where", action="store_true", help="only print the folder of this machine's results")
     parser.add_argument("--no-pin", action="store_true", help="do not bind threads to cores")
     parser.add_argument("--allow-battery", action="store_true", help="measure even on battery")
     args = parser.parse_args()
@@ -260,12 +261,12 @@ def main():
         print(f"Nema programa bench_direct u {args.build}. Prvo: cmake --preset release && cmake --build build/release",
               file=sys.stderr)
         return 1
-    if run_bench.detect_power() == "battery" and not args.allow_battery:
+    if run_bench.detect_power() == "battery" and not (args.allow_battery or args.where):
         print("Laptop radi na bateriji, pa bi mjerenja bila pogrešna. Uključite punjač ili dodajte --allow-battery.",
               file=sys.stderr)
         return 3
     matrices = choose_matrices(args)
-    if not matrices:
+    if not matrices and not args.where:
         print(f"U {args.data_dir} nema matrica (.mtx ili .txt). Preuzmite ih sa scripts/download_matrices.py",
               file=sys.stderr)
         return 1
@@ -289,13 +290,16 @@ def main():
         **{key: about[key] for key in ("compiler", "flags", "git_commit", "eigen_version", "mkl_version",
                                      "cholmod_version")},
     }
+    out = pathlib.Path(args.out or ROOT / "results" / machine["machine"] / "poredjenje.csv")
+    if args.where:
+        print(out.parent)
+        return 0
     args.solvers = args.solvers or default_solvers(about["cpu_model"], args.cg)
     for solver in [s for s in args.solvers if s in LIBRARIES and not about[LIBRARIES[s]]
                    or s in EIGEN_BLAS and not os.path.exists(runner.eigen_blas)]:
         print(f"Preskačem {comparison_table.SOLVER_LABELS[solver]}: ovaj build nema tu biblioteku "
               "(./run.sh setup je preuzima).")
         args.solvers.remove(solver)
-    out = pathlib.Path(args.out or ROOT / "results" / machine["machine"] / "poredjenje.csv")
     out.parent.mkdir(parents=True, exist_ok=True)
     is_new = not out.exists() or out.stat().st_size == 0
     if not is_new:
@@ -390,4 +394,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except KeyboardInterrupt:
-        sys.exit("\nPrekinuto. Matrice koje su završene su sačuvane.")
+        print("\nPrekinuto. Matrice koje su završene su sačuvane.", file=sys.stderr)
+        sys.exit(130)
