@@ -67,4 +67,4 @@ Iteration counts match when they differ by at most 1%, or by 1 iteration. An acc
 - Kernel timing: [`bench/kernel_timing.hpp`](../bench/kernel_timing.hpp), [`apps/bench_kernels.cpp`](../apps/bench_kernels.cpp)
 - Suite runner and power check: [`scripts/run_bench.py`](../scripts/run_bench.py)
 - Compatibility checks, statistics and gates: [`scripts/summarize.py`](../scripts/summarize.py)
-- Commands to run: [`README.md`](../README.md)
+- Commands to run: [`cg-komande.md`](cg-komande.md)

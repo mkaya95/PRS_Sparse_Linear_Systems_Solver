@@ -1,175 +1,128 @@
-# P08: Sparse Linear Systems Solver
+# Rijetki linearni sistemi: naš Cholesky solver i Eigen
 
-An FP64 conjugate gradient solver with CSR or SELL-C-σ storage and Jacobi, symmetric Gauss-Seidel or incomplete Cholesky preconditioning, sequential or parallel with OpenMP, benchmarked against Eigen. How it is parallelized, and why: [the OpenMP plan](docs/openmp-plan.md). How it works: [solver flow](docs/solver-flow.md) and [benchmark flow](docs/benchmark-flow.md). Measurements: [docs/results](docs/results).
+Projekat P08, Tim 1: Tarik Fetahović, Hamza Husović, Tarik Lolić, Muhammed Sait Kaya.
 
-## Install
+Solver rješava `A·x = b`, gdje je `A` rijetka, simetrična (ili Hermitska) i pozitivno definitna matrica. Radi sa realnim i kompleksnim brojevima, na jednoj ili više niti (OpenMP). Napisan je od početka, bez vanjskih biblioteka. Na svakoj matrici ga poredimo sa onim Eigenovim direktnim solverom koji je na njoj najbrži.
 
-Clone with the Eigen submodule:
+## Rezultati
 
-```bash
-git clone --recurse-submodules <repo-url>
-```
+Na svih 11 izmjerenih matrica naš solver je brži od najbržeg Eigenovog: 1,11–2,29 puta na jednoj niti i 1,26–2,26 puta na više niti. Naš rezidual je svuda ispod 10⁻¹⁵.
 
-If you already cloned without it, run `git submodule update --init`.
+| Matrica | Redova | Eigen, 1 nit | Eigen, više niti | Naš, 1 nit | Naš, više niti | Odnos, 1 nit | Odnos, više niti |
+| --- | ---: | --- | --- | --- | --- | ---: | ---: |
+| `pegase_6` | 18.482 | 7,38 ms (SimplicialLDLT) | 13,9 ms (Pardiso, min. stepen, 2) | 5,75 ms | 5,84 ms (2) | **1,28×** | **1,26×** |
+| `pegase_2` | 18.482 | 20,8 ms* (Cholmod) | 20,6 ms* (Cholmod, 2) | 9,09 ms | 9,11 ms (4) | **2,29×** | **2,26×** |
+| `pegase_8` | 18.482 | 37,4 ms (Cholmod) | 39,0 ms (Cholmod, 2) | 28,4 ms | 25,4 ms (2) | **1,32×** | **1,47×** |
+| `ecology2` | 999.999 | 1,53 s* (Pardiso, min. stepen) | 1,25 s (Pardiso, min. stepen, 6) | 1,16 s | 764 ms (6) | **1,32×** | **1,63×** |
+| `apache2` | 715.176 | 9,36 s (Pardiso) | 6,28 s (Pardiso, 6) | 7,98 s | 4,48 s (6) | **1,17×** | **1,40×** |
+| `tmt_sym` | 726.713 | 3,07 s (Pardiso) | 2,32 s (Pardiso, min. stepen, 6) | 1,51 s | 1,20 s (6) | **2,03×** | **1,93×** |
+| `G3_circuit` | 1.585.478 | 8,28 s (Pardiso) | 6,94 s (Pardiso, 4) | 7,46 s* | 4,51 s (6) | **1,11×** | **1,54×** |
+| `hood` | 220.542 | 697 ms (Cholmod) | 693 ms (Cholmod, 2) | 564 ms | 368 ms (6) | **1,24×** | **1,89×** |
+| `thermal2` | 1.228.045 | 3,02 s (Cholmod) | 3,08 s (Cholmod, 2) | 2,50 s | 1,86 s (4) | **1,21×** | **1,62×** |
+| `inline_1` | 503.712 | 8,98 s (Cholmod) | 7,77 s (Pardiso, 6) | 7,61 s | 4,42 s (4) | **1,18×** | **1,76×** |
+| `ldoor` | 952.203 | 6,38 s (Cholmod) | 4,91 s (Pardiso, 6) | 5,28 s* | 2,84 s* (6) | **1,21×** | **1,73×** |
 
-Install the tools on Linux or WSL2:
+Vrijeme je cijelo rješavanje, od matrice do `x`. „Više niti“ je najbolje od 2, 4 i 6 niti, a u zagradi je broj niti. Zadnja kolona poredi naš solver sa najbržim Eigenovim uopšte, i kad je to onaj na jednoj niti. Uz zvjezdicu su se dva prolaza mjerenja razlikovala više od 10%. Prve tri matrice su profesorove. `pegase_2` i `pegase_8` su kompleksne, a `pegase_6` nema imaginarni dio, pa je svi solveri rješavaju kao realnu.
 
-```bash
-sudo apt install g++ cmake ninja-build python3
-```
+Gdje Eigen ostaje brži:
 
-Without `sudo`, use a private virtual environment:
+- **Ista struktura, nove vrijednosti.** Na velikim matricama dio prednosti dolazi iz analize. Kad je ona već urađena, pa ostaju faktorizacija i rješavanje, CHOLMOD-u na jednoj niti treba 12–19% manje vremena na `apache2`, `inline_1` i `ldoor`. Na dvije i više niti smo i tada brži.
+- **Mala matrica i šest niti.** Na `pegase_6` je sa 6 niti Eigenov SimplicialLDLT na jednoj niti brži za oko 5%. Za profesorove matrice su dovoljne jedna ili dvije niti.
 
-```bash
-python3 -m venv ~/.local/share/p08-tools
-~/.local/share/p08-tools/bin/pip install cmake ninja
-export PATH="$HOME/.local/share/p08-tools/bin:$PATH"
-```
+Mjereno je na laptopu (Intel i5-1335U, 8 GB memorije za WSL2, GCC 13.3, Eigen 5.0.1, MKL 2026.0.2, CHOLMOD 5.2.0). `Emilia_923` i `audikw_1` su preskočene jer nijednom solveru ne staju u memoriju. Laptop ima samo dva brza jezgra, pa se ubrzanje po nitima na njemu ne vidi dobro. Za to treba mjerenje na jačoj mašini.
 
-## Build and test
+Sve vrijednosti, po nitima i fazama, ispisuje `./run.sh rezultati`, a prikazuje `./run.sh ui`.
 
-```bash
-cmake --preset debug             # address and undefined-behaviour sanitizers
-cmake --build build/debug
-ctest --test-dir build/debug --output-on-failure
+## Kako ponoviti rezultate
 
-cmake --preset release -DCMAKE_CXX_COMPILER=g++  # use the actual GCC binary, e.g. g++-14 on macOS
-cmake --build build/release
-```
-
-On WSL2, keep the build tree and matrices in the Linux filesystem, because `/mnt/c` file access is slow. Add `-B ~/p08/build/debug` to the preset command and use that path in the next two commands.
-
-To build only the solver, without Eigen and the benchmarks, run `cmake --build build/release --target solve`.
-
-For a profiler such as Intel VTune or `perf`, use the `profile` preset: the release flags plus symbols and frame pointers, so the profiler can name functions and source lines.
+Potreban je Linux, ili WSL2 na Windowsu. Na Ubuntuu i Debianu:
 
 ```bash
-cmake --preset profile -DCMAKE_CXX_COMPILER=g++
-cmake --build build/profile --target solve bench_cg
+sudo apt install g++ git python3 python3-venv
+git clone https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver
+cd PRS_Sparse_Linear_Systems_Solver
+
+./run.sh setup            # cmake, Eigen, Intel MKL, CHOLMOD i tri profesorove matrice
+./run.sh bench --quick    # poređenje na profesorovim matricama, oko 1 min
+./run.sh ui               # rezultati u browseru, na http://localhost:8008
 ```
 
-Each method (the nine sequential ones and the six parallel ones added with OpenMP) has its own executable with its own `main` (`apps/methods`), so VTune profiles one method at a time and sees none of the others' code. They are built into `build/profile/methods`:
+`setup` sve preuzima u folder projekta, pa `sudo` treba samo za prvu liniju. Intel MKL zauzima 1,1 GB. Bez njega i CHOLMOD-a (`./run.sh setup --bez-mkl`) poredi se samo sa Eigenovim vlastitim solverima.
 
-| Executable | Method |
+| Komanda | Šta radi |
 | --- | --- |
-| `cg_jacobi` | CG + Jacobi, CSR |
-| `cg_sell_jacobi` | CG + Jacobi, SELL-8-256 |
-| `cg_sgs` | CG + symmetric Gauss-Seidel |
-| `cg_ic` | CG + incomplete Cholesky as Eigen computes it |
-| `cg_ic_fixed` | the same with Eigen's two bugs corrected |
-| `cg_ic0` | CG + IC(0) |
-| `cg_ic0_rcm` | CG + IC(0) on the RCM-reordered matrix |
-| `eigen_e1` | Eigen's CG + Jacobi |
-| `eigen_e4` | Eigen's CG + incomplete Cholesky |
-| `cg_sgs_bj` | CG + block-Jacobi symmetric Gauss-Seidel |
-| `cg_ic_fixed_bj` | CG + block-Jacobi incomplete Cholesky, bugs corrected |
-| `cg_ic0_bj` | CG + block-Jacobi IC(0) |
-| `cg_ic0_rcm_bj` | CG + block-Jacobi IC(0) on the RCM-reordered matrix |
-| `eigen_e1_omp` | Eigen's CG + Jacobi with Eigen's OpenMP |
-| `eigen_e4_omp` | Eigen's CG + incomplete Cholesky with Eigen's OpenMP |
+| `./run.sh test` | svi testovi, sa provjerama memorije (ASan i UBSan) |
+| `./run.sh setup --sve` | preuzima i deset velikih matrica iz SuiteSparse kolekcije, nekoliko GB |
+| `./run.sh bench` | poređenje na svim matricama iz foldera `data/` |
+| `./run.sh prikaz` | slike matrica i snimak rada niti za stranicu |
+| `./run.sh rezultati` | ponovo ispisuje sačuvane tabele |
+| `./run.sh ui --izvoz prikaz.html` | cijela stranica kao jedan fajl, koji se otvara i bez servera |
 
-Without `--threads`, each of our methods runs the sequential code. `--threads N` runs it on the OpenMP backend with N threads; the triangular sweeps of `cg_sgs`, `cg_ic`, `cg_ic_fixed`, `cg_ic0` and `cg_ic0_rcm` stay sequential, so their preconditioner is unchanged. The `_bj` methods cut the rows into `--blocks` blocks (by default the thread count), each with its own preconditioner, and run the blocks in parallel; the coupling between blocks is dropped, which costs some iterations. `eigen_e1` and `eigen_e4` stay sequential; their `_omp` counterparts run Eigen's own parallel SpMV on `--threads` threads.
+Laptop neka bude na punjaču, a drugi programi zatvoreni. Na WSL2 je `/mnt/c` spor, pa projekat klonirajte u Linux folder, npr. `~/`.
 
-VTune starts paused and each executable resumes it only for its iterations, through VTune's ITT library, so reading the matrix and building the preconditioner stay out of the numbers. The kernel must first let VTune read the processor's counters, and Intel's sampling driver must be loaded; `boot-script --install` loads it at every boot:
+### Druga matrica
+
+Stavite fajl u `data/` i navedite njegovo ime bez nastavka:
 
 ```bash
-source /opt/intel/oneapi/setvars.sh
-sudo sysctl kernel.perf_event_paranoid=0 kernel.kptr_restrict=0 kernel.yama.ptrace_scope=0
-sudo /opt/intel/oneapi/vtune/latest/sepdk/src/insmod-sep -g "$(id -gn)"   # Intel's sampling driver
-cmake --build build/profile --target methods
-scripts/profile_method.sh cg_ic0 ~/p08/data/thermal2.mtx results/my-machine/vtune   # one method
-scripts/profile_vtune.sh ~/p08/data/thermal2.mtx results/my-machine/vtune           # the nine sequential ones, one by one
-python3 scripts/vtune_table.py results/before results/after                           # before -> after
+./run.sh bench --matrices moja_matrica
 ```
 
-The VTune result folders go to `~/p08/vtune-methods`; open one from `vtune-gui` with **Open Result…** and its `.vtune` file (VTune 2026.6 ignores a result path given on the command line). Screenshots of every method's views, before and after, are in `results/i5-1335U-linux/vtune-methods/screenshots`. What the per-method profiles showed, and what was optimized because of them, is in [profiling po metodama](docs/profiling-po-metodama.md) (in Bosnian). The earlier profile of the shared `solve` binary is in [the VTune results](docs/results/vtune-i5-1335U-linux.md).
+Podržana su dva formata:
 
-## Run in parallel
+- Matrix Market (`.mtx`);
+- tekst (`.txt`) kao u profesorovim fajlovima: redovi `red kolona realni imaginarni` ili `red kolona vrijednost`, brojano od 1, sa oba trougla matrice.
 
-Bind one OpenMP thread to each logical CPU you choose. `scripts/thread_sweep.py placements` lists this machine's P-cores and E-cores and the placements built from them:
+Ako matrica nije simetrična ili nije pozitivno definitna, program to javi. Matrica se može dodati i na stranici, u tabu Pokreni. Ostale opcije, npr. `--threads 1,2,4,8` i `--repeat 20`, ispisuje `./run.sh bench --help`.
 
-```bash
-OMP_PLACES="{0},{2}" OMP_PROC_BIND=close build/release/methods/cg_jacobi --matrix ~/p08/data/thermal2.mtx --threads 2
-build/release/solve --matrix ~/p08/data/thermal2.mtx --precond ic0 --order rcm --threads 4 --blocks 4
-python3 scripts/thread_sweep.py stream --build build/release --out results/my-machine/stream-placements.csv
-python3 scripts/thread_sweep.py methods --build build/release --matrix ~/p08/data/thermal2.mtx \
-    --methods cg_jacobi,cg_ic0_rcm_bj --maxit 300 --repeat 3 --out results/my-machine/scaling-thermal2.csv
-```
+## Kako čitati rezultate
 
-Every sum is added in a fixed order of row chunks, so a solve gives bitwise the same answer with any number of threads. `build/release/roofline --matrix M --threads N` shows how close each kernel of an iteration runs to what the memory can deliver. `run_bench.py --threads N --pin 0,2,4-11` runs the parallel benchmark solvers (`ours-omp-*`, `ours-bj-*`, `eigen-E1-omp`, `eigen-E4-omp`), and `profile_method.sh METHOD MATRIX DIR RAW 0,2,4-11` profiles a method on those CPUs. Results and explanations: [docs/results/openmp-i5-1335U-linux.md](docs/results/openmp-i5-1335U-linux.md); a guide for presenting them, in Bosnian: [docs/vodic-prezentacija-paralelizacija.md](docs/vodic-prezentacija-paralelizacija.md).
+Svako mjerenje je cijelo rješavanje: **analiza** (redoslijed eliminacije i struktura faktora), **faktorizacija** (`A = L·Lᴴ`) i **rješavanje** dva trouglasta sistema. Kolona `odnos` kaže koliko je puta naš solver brži od najbržeg Eigenovog sa najviše toliko niti. Broj ispod 1 znači da je sporiji.
 
-## Run the solver
+| Solver | Šta je | Niti |
+| --- | --- | --- |
+| Eigen SimplicialLLT, SimplicialLDLT | Eigenova vlastita faktorizacija | 1 |
+| Eigen Cholmod | CHOLMOD (SuiteSparse) kroz Eigen, sa MKL BLAS-om | više |
+| Eigen Pardiso | Intel MKL PARDISO kroz Eigen, sa oba svoja redoslijeda | više |
+| **naš Cholesky** | `src/cholesky/` | više |
 
-```bash
-build/release/solve --matrix poisson3d:100 --precond jacobi
-build/release/solve --matrix poisson3d:100 --precond ic
-build/release/solve --matrix path/to/ldoor.mtx --tol 1e-8 --maxit 5000 --out x.txt
-build/release/solve --matrix path/to/A.mtx --rhs b.txt --out x.txt
-build/release/solve --matrix poisson3d:100 --format sell --chunk 8 --sigma 256
-build/release/solve --matrix path/to/ldoor.mtx --precond ic0 --order rcm
-```
+Uslovi su isti za sve:
 
-The matrix must be symmetric positive definite. `--precond` is `none` (the default), `jacobi`, `sgs` (symmetric Gauss-Seidel), `ic` (incomplete Cholesky, Eigen's operation for operation), `ic-fixed` (the same with Eigen's two bugs corrected) or `ic0` (incomplete Cholesky that keeps exactly the matrix's own pattern). Without `--rhs`, the solver uses b = A·1. A `--rhs` file holds exactly n numbers separated by whitespace. `--problem random` instead uses the right-hand side the benchmarks use. `--history h.txt` writes ‖r‖ / ‖b‖ before the first iteration and after each one, one value per line. `--format sell` stores the matrix as SELL-C-σ instead of CSR: chunks of C rows (4, 8, 16 or 32), sorted by length inside windows of σ rows; the output shows how much padding that adds. `--order rcm` first renumbers the unknowns by reverse Cuthill-McKee, which pulls the non-zeros towards the diagonal; the answer is written in the file's original order. `--threads N` solves on the OpenMP backend with N threads, and `--blocks B` uses the block-Jacobi form of `sgs`, `ic`, `ic-fixed` or `ic0` with B blocks.
+- svi solveri dobijaju istu matricu, istu desnu stranu i iste opcije kompajlera (`-O3 -march=native`);
+- svaki solver radi u svom procesu, sa nitima vezanim za jezgre;
+- ponavljanja idu u dva prolaza, drugi obrnutim redom. Ako se prolazi razlikuju više od 10%, uz rezultat piše `nestabilno`;
+- vrijeme je medijan, a rezidual `‖b − A·x‖ / ‖b‖` računa kod odvojen od svih solvera. Rješenje se prihvata ako je ispod 10⁻¹⁰.
 
-The exit status is 0 if the solve converged and its true residual was verified, 2 if it did not converge, and 1 for invalid input.
+Rezultati se spremaju u `results/<mašina>/poredjenje.csv`, jedan red po ponavljanju, zajedno sa procesorom, verzijama i commitom.
 
-## Run everything from the browser
+## Stranica
 
-Start the page where the solver builds, on Linux, WSL2 or macOS, and open the address it prints, http://localhost:8008/ by default. On WSL2, open it in your Windows browser.
+`./run.sh ui` otvara prikaz svih matrica i rezultata. Sačuvani rezultati se vide i na Windowsu, bez kompajliranja: `python ui/server.py`.
 
-```bash
-python3 ui/server.py
-```
+- **Pregled**: ko je brži, na kojoj matrici i u kojoj fazi.
+- **Matrice**: matrica prije i poslije uređivanja, njen faktor `L`, i animacija stvarnog snimka faktorizacije, na kojoj se vidi šta je radila koja nit.
+- **Kako radi**: animacija eliminacije na maloj mreži, za tri redoslijeda.
+- **Skaliranje** i **Tačnost**: ubrzanje po broju niti, rezidual i greška svih solvera.
+- **Pokreni**: mjerenje izabranih matrica na ovom računaru.
+- **Ranije (CG)**: iterativni solver iz prethodnih faza i zašto se sada poredi direktni.
 
-The Run tab runs the steps below with your settings and shows each exact command. Its One matrix box runs the speed or accuracy step on a single matrix and saves the CSV as `results/NAME/one-MATRIX-TEST.csv`, apart from the full results, and an accuracy run also saves its solution pictures in `results/NAME/one-solutions/`. The Results tab charts every machine in `results/`, the Matrices tab draws the non-zero pattern of each test matrix, and the Demo tab solves one problem with our solver and with Eigen. Use `--port` to pick another port. The page answers only on this computer.
+## Folderi
 
-## Run the benchmarks
+| Folder | Sadržaj |
+| --- | --- |
+| `src/cholesky/` | direktni solver: uređivanje, analiza, faktorizacija |
+| `src/backends/`, `src/precond/` | iterativni solver (CG) iz ranijih faza |
+| `include/ssolve/` | javni interfejs. Počnite od `cholesky.hpp` |
+| `apps/`, `bench/` | programi i mjerenja, uključujući sve što poziva Eigen |
+| `scripts/`, `ui/`, `run.sh` | poređenje, stranica i komande |
+| `tests/` | testovi |
+| `results/` | sačuvana mjerenja, po mašinama |
 
-Plug in the charger and close other applications first. `run_bench.py` refuses to run on battery unless you pass `--allow-battery`.
+## Dokumenti
 
-1. Download the test matrices. If this prints `FAILED`, download the Matrix Market file from the printed page by browser and save it as `~/p08/data/NAME.mtx`:
+- [Kako rade naši solveri](docs/kako-radi.md): ideja, koraci i šta je paralelno
+- [Literatura](docs/literatura.md): radovi po kojima je pisan kod i korištene biblioteke
+- [CG solver: komande i mjerenja](docs/cg-komande.md): iterativni solver iz ranijih faza, sa VTune profilima
+- Raniji izvještaji: [solver i optimizacije](docs/Paralelni%20solver%20rijetkih%20linearnih%20sistema%20Tim%201.pdf), [OpenMP](docs/Izvjestaj_OpenMP_6_12.pdf) i [mjerenja na AMD EPYC-u](results/OpenMP_AMD/OpenMP_mjerenja.pdf)
 
-    ```bash
-    python3 scripts/download_matrices.py --data-dir ~/p08/data
-    ```
-
-2. Set the output folder, replacing `my-machine` with a short name for your computer:
-
-    ```bash
-    R=results/my-machine
-    ```
-
-3. Measure speed, which takes about 20 minutes. Each solver runs 100 iterations, and every matrix must come in at 1.05 times Eigen's time or less:
-
-    ```bash
-    python3 scripts/run_bench.py --build build/release --data-dir ~/p08/data --mode fixed --maxit 100 --repeat 11 \
-        --solvers eigen-E0,ours,eigen-E1,ours-jacobi --out $R/g1-real.csv
-    python3 scripts/summarize.py $R/g1-real.csv --metric iteration --gate eigen-E0=ours --gate eigen-E1=ours-jacobi
-    ```
-
-4. Measure accuracy, which takes about an hour. Each solver runs until it converges or reaches the limit, on the six smaller matrices, with every preconditioner. Each of ours that has an Eigen counterpart must meet the tolerance in Eigen's iteration count within 1%, or fewer:
-
-    ```bash
-    python3 scripts/run_bench.py --build build/release --data-dir ~/p08/data --maxit 30000 --repeat 3 --warmup 0 \
-        --matrices ecology2,apache2,tmt_sym,G3_circuit,thermal2,hood \
-        --solvers eigen-E1,ours-jacobi,ours-sell-jacobi,ours-sgs,eigen-E4,ours-ic,ours-ic-fixed,ours-ic0 \
-        --solutions $R/solutions --compare same-precond --out $R/g1-real-solve.csv
-    python3 scripts/summarize.py $R/g1-real-solve.csv --solutions $R/solutions \
-        --gate eigen-E1=ours-jacobi --gate eigen-E1=ours-sell-jacobi --gate eigen-E4=ours-ic
-    ```
-
-    `--solutions` saves, for each matrix, how far our answer is from its Eigen counterpart's and from the true answer, and how the residual fell iteration by iteration, as `$R/solutions/MATRIX.json`. The Results tab draws the differences. The gate reads the residuals: more iterations than Eigen still pass as `VERIFIED (plateau)` when our residual at Eigen's stopping iteration was within 5% of the tolerance, because rounding then decides who crosses the line first.
-
-5. Check the answers against SciPy, which needs `pip install scipy`:
-
-    ```bash
-    python3 scripts/check_against_scipy.py --build build/release --matrix ~/p08/data/apache2.mtx
-    ```
-
-6. Sweep the SELL-C-σ settings, which takes about 15 minutes. It times the matrix-vector product for each chunk size C and sorting window σ against CSR, and prints the padding, the time ratio and the number of products after which converting to SELL has paid off:
-
-    ```bash
-    python3 scripts/sweep_sell.py --build build/release --data-dir ~/p08/data --out $R/sell-sweep.csv
-    ```
-
-Use a new CSV file for each measurement, because a CSV from a different commit or machine is rejected rather than pooled. The full set of commands is in [the results document](docs/results/g1-i5-1335U-wsl2.md).
+Stari fajlovi koji nisu potrebni za ponavljanje rezultata (izvozi profilera, rješenja, stari planovi) su pod oznakom [`prije-ciscenja`](https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver/tree/prije-ciscenja).
