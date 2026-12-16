@@ -11,7 +11,7 @@ Repozitorij ima dva solvera za `A·x = b`, gdje je `A` rijetka, simetrična (ili
 | Kad je bolji | teške i srednje velike matrice, više desnih strana | ogromne matrice čiji `L` ne stane u memoriju |
 | Kod | `src/cholesky/`, `include/ssolve/cholesky.hpp` | `include/ssolve/cg.hpp`, `src/backends/` |
 
-Za poređenje sa Eigenom koristimo direktni solver. Profesorove `pegase` matrice su loše uslovljene, pa CG na njima treba previše iteracija. Na i5-1335U naš CG (RCM + IC(0)) za `pegase_6` treba 0,38 s, za `pegase_2` 7,8 s, a na `pegase_8` ne stigne do 1e-10 ni poslije 2n iteracija. Direktni solver ih riješi za 6, 9 i 28 ms. Poređenje pravi `./run.sh bench --quick --cg`.
+Za poređenje sa Eigenom koristimo direktni solver. Profesorove `pegase` matrice su loše uslovljene, pa CG na njima treba previše iteracija. Na i5-1335U naš CG (RCM + IC(0)) za `pegase_6` treba 0,38 s, za `pegase_2` 7,8 s, a na `pegase_8` ne stigne do 1e-10 ni poslije 2n iteracija. Direktni solver ih na jednoj niti riješi za 7, 10 i 26 ms. Poređenje pravi `./run.sh bench --quick --cg`.
 
 ## Direktni solver
 
@@ -30,7 +30,7 @@ Dvije stvari poboljšavaju nested dissection:
 
 U odnosu na našu prvu verziju nested dissectiona, broj operacija je na `ldoor` manji za 16%, na `apache2` za 18%, a na `inline_1` za 13%.
 
-Solver uvijek krene minimalnim stepenom. Ako bi faktorizacija i dalje trajala mnogo duže od uređivanja, proba i nested dissection i zadrži bolji redoslijed. Polovine se uređuju paralelno, a redoslijed ne zavisi od broja niti.
+Solver uvijek krene minimalnim stepenom. Nested dissection proba samo ako bi faktorizacija trajala bar dvostruko duže od njega, a na malim grafovima (ispod 50.000 čvorova) pet puta duže, jer tamo manje uštedi. Na kraju zadrži bolji redoslijed. Polovine se uređuju paralelno, a redoslijed ne zavisi od broja niti.
 
 ### 2. Simbolička analiza
 

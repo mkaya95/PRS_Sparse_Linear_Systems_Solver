@@ -92,6 +92,7 @@ Uslovi su isti za sve:
 
 - svi solveri dobijaju istu matricu, istu desnu stranu i iste opcije kompajlera (`-O3 -march=native`). Matrica ih čeka u njihovom formatu, pa se kopiranje ne mjeri;
 - svaki solver radi u svom procesu, sa nitima vezanim za jezgre;
+- svi dobijaju istu vrstu memorije: stranice od 2 MB, a oslobođena memorija ostaje za sljedeće ponavljanje. Naš solver velike stranice traži sam, a biblioteke ne, pa bi bez ovoga dio razlike dolazio od operativnog sistema;
 - ponavljanja idu u dva prolaza, drugi obrnutim redom. Ako se prolazi razlikuju više od 10%, uz rezultat piše `nestabilno`;
 - vrijeme je medijan, a rezidual `‖b − A·x‖ / ‖b‖` računa kod odvojen od svih solvera. Rješenje se prihvata ako je ispod 10⁻¹⁰.
 
