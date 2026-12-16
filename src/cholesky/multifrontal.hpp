@@ -341,8 +341,32 @@ class MultifrontalFactor {
 
   static constexpr Index kPanel = 64;   // columns factorized before the rows below are updated
   static constexpr Index kTile = 192;   // rows and columns of a tile
-  static constexpr Index kWide = 768;   // columns of the update computed at once when there are no tiles
+  static constexpr Index kWide = 768;   // columns that a product changes at once when there are no tiles
+  // Wide fronts change group by group but their update at once, and both must add up in the same order.
+  static_assert(kTile == kDepth);
   static constexpr double kWorthTasks = 4e6;  // multiply-adds in a front that pay for tile tasks
+
+  // C -= A·A1ᴴ, where A1 is the first `columns` rows of A, for the part of C on and below its diagonal. As tasks, one
+  // for each tile, or in as few products as possible, because each one copies its factors.
+  static void subtract_lower(Index rows, Index columns, Index depth, const Scalar* a, std::int64_t lda, Scalar* c,
+                             std::int64_t ldc, bool fresh, bool tasks, Trace* trace, Index s) {
+    const auto product = [=](Index i, Index j, Index high, Index wide) {
+      const TraceScope scope(trace, s, TaskKind::Update);
+      subtract_product(std::min(high, rows - i), std::min(wide, columns - j), depth, a + i, lda, a + j, lda,
+                       c + i + static_cast<std::int64_t>(j) * ldc, ldc, i == j, fresh);
+    };
+    if (!tasks) {
+      for (Index j = 0; j < columns; j += kWide) product(j, j, rows, kWide);
+      return;
+    }
+    for (Index j = 0; j < columns; j += kTile) {
+      for (Index i = j; i < rows; i += kTile) {
+#pragma omp task default(shared) firstprivate(i, j)
+        product(i, j, kTile, kTile);
+      }
+    }
+#pragma omp taskwait
+  }
 
   // Steps 1 to 3 above. Returns -1 or the column whose pivot was not positive.
   Index factor_node(Index s, const Scalar* values, Updates& updates, UpdatePool& pool, bool alone) {
@@ -370,15 +394,6 @@ class MultifrontalFactor {
 
     for (Index left = 0; left < columns; left += kTile) {
       const Index right = std::min(left + kTile, columns);
-      if (left > 0) {  // everything that the columns further left change in this group of columns
-        const Index rows_left = static_cast<Index>(height) - left;
-        for_chunks(rows_left, tasks ? kTile : rows_left, tasks, [&](Index begin, Index end) {
-          const TraceScope scope(parts, s, TaskKind::Factor);
-          const Scalar* rows = block + left + begin;
-          subtract_product(end - begin, right - left, left, rows, height, block + left, height,
-                           block + left + begin + left * height, height, begin == 0);
-        });
-      }
       for (Index j = left; j < right; j += kPanel) {
         const Index width = std::min(kPanel, right - j), before = j - left;
         Scalar* diagonal = block + j + j * height;
@@ -393,32 +408,20 @@ class MultifrontalFactor {
         for_chunks(static_cast<Index>(height) - top, kTile, tasks, [&](Index begin, Index end) {
           const TraceScope scope(parts, s, TaskKind::Factor);
           Scalar* rows = block + top + begin + j * height;
-          subtract_product(end - begin, width, before, block + top + begin + left * height, height, across, height, rows,
-                           height);
+          const Scalar* finished = block + top + begin + left * height;
+          subtract_product(end - begin, width, before, finished, height, across, height, rows, height);
           solve_from_right(end - begin, width, diagonal, height, rows, height);
         });
       }
+      // What this group of columns changes in the ones to the right of it.
+      const Scalar* from = block + right + left * height;
+      subtract_lower(static_cast<Index>(height) - right, columns - right, right - left, from, height,
+                     block + right + right * height, height, false, tasks, parts, s);
     }
 
     if (below > 0) updates[s] = static_cast<Scalar*>(pool.take(update_bytes(s)));
     Scalar* const update = updates[s];  // only the lower triangle is ever written and read
-    const Scalar* l21 = block + columns;
-    const auto tile = [&](Index i, Index j, Index rows, Index width) {
-      const TraceScope scope(parts, s, TaskKind::Update);
-      subtract_product(std::min(rows, below - i), std::min(width, below - j), columns, l21 + i, height, l21 + j, height,
-                       update + i + static_cast<std::int64_t>(j) * below, below, i == j, true);
-    };
-    if (tasks) {
-      for (Index j = 0; j < below; j += kTile) {
-        for (Index i = j; i < below; i += kTile) {
-#pragma omp task default(shared) firstprivate(i, j)
-          tile(i, j, kTile, kTile);
-        }
-      }
-#pragma omp taskwait
-    } else {  // in as few products as possible, because each one copies its factors
-      for (Index j = 0; j < below; j += kWide) tile(j, j, below, kWide);
-    }
+    subtract_lower(below, below, columns, block + columns, height, update, below, true, tasks, parts, s);
     for (std::int64_t c = nodes_.child_ptr[s]; c < nodes_.child_ptr[s + 1]; ++c) {
       const Index child = nodes_.child[c];
       if (below > 0) {  // row and column `columns` of the front are row and column 0 of the update

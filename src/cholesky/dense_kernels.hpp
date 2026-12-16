@@ -159,7 +159,7 @@ struct Tile<Complex> {
   }
 };
 
-constexpr Index kDepth = 256;  // columns of A and B copied at once: a strip of B stays in the L1 cache
+constexpr Index kDepth = 192;  // columns of A and B copied at once: a strip of B stays in the L1 cache
 constexpr Index kRowsCopied = 192;  // rows of A copied at once: they stay in the L2 cache
 
 // C -= A·Bᴴ, with C of size rows x columns and A and B of `depth` columns. With lower_only, C is the part of a
