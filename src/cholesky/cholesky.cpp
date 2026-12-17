@@ -1,7 +1,9 @@
 #include "ssolve/cholesky.hpp"
 
+#include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "amd_order.hpp"
 #include "graph.hpp"
@@ -10,6 +12,7 @@
 #include "simple_factor.hpp"
 #include "ssolve/timer.hpp"
 #include "symbolic.hpp"
+#include "team.hpp"
 
 namespace ssolve {
 
@@ -26,9 +29,9 @@ constexpr double kBlocksPayOff = 40.0;
 constexpr double kDissectionCost = 2e4;
 constexpr Index kSmallGraph = 50000;
 
-// Entries from which on the analysis uses threads. Below, all the steps that could be shared take about a
-// millisecond together, and waking the threads up costs as much.
-constexpr std::int64_t kWorthThreads = 500000;
+// The analysis uses one more thread for every so many entries of the matrix. It is mostly waiting for memory, and with
+// more threads than it can keep busy the processor only lowers its clock rate.
+constexpr std::int64_t kEntriesPerThread = 50000;
 
 // The part of Elimination::squares that no order avoids: the rows of one vertex are a dense block on the diagonal.
 // In a matrix with few entries outside of these blocks it would outweigh all the rest.
@@ -41,9 +44,16 @@ double unavoidable_squares(const cholesky::Graph& graph) {
 cholesky::Elimination best_elimination(const cholesky::Graph& graph, bool is_complex, int threads,
                                        OrderingKind& ordering) {
   using namespace cholesky;
+  const auto eliminate_by_threads = [&](const std::vector<Index>& order) {
+    Elimination steps;
+    with_team(threads, [&] { steps = eliminate(graph, order); });
+    return steps;
+  };
   Elimination best;
   if (ordering != OrderingKind::NestedDissection) {
-    best = eliminate(graph, amd_order(graph));
+    // Only one thread can work on this. The others could try nested dissection at the same time. But they take so much
+    // of the clock rate from it that, where one order is enough, the whole solution gets slower.
+    best = eliminate_by_threads(amd_order(graph));
     const double avoidable = best.squares - unavoidable_squares(graph);
     const double work = is_complex ? 4.0 * avoidable : avoidable;
     const double times = graph.size() < kSmallGraph ? 5.0 : 2.0;
@@ -60,8 +70,8 @@ cholesky::Elimination best_elimination(const cholesky::Graph& graph, bool is_com
     ordering = OrderingKind::MinimumDegree;
     return best;
   }
-  Elimination dissected = eliminate(graph, order);
-  if (ordering == OrderingKind::Auto && best.squares <= dissected.squares) {
+  Elimination dissected = eliminate_by_threads(order);
+  if (choose && best.squares <= dissected.squares) {
     ordering = OrderingKind::MinimumDegree;
     return best;
   }
@@ -129,7 +139,7 @@ void Cholesky<Scalar>::analyze(const LowerCsc<Scalar>& a, const CholeskyOptions&
   s.n = a.n;
   s.nnz = a.nnz();
   const int all = options.parallel ? max_threads() : 1;
-  const int threads = s.nnz < kWorthThreads ? 1 : all;
+  const int threads = static_cast<int>(std::min<std::int64_t>(all, 1 + s.nnz / kEntriesPerThread));
 
   const double start = wall_seconds();
   const CompressedGraph compressed = compress(graph_of(a.n, a.col_ptr.data(), a.row.data(), threads), threads);
@@ -151,12 +161,14 @@ void Cholesky<Scalar>::analyze(const LowerCsc<Scalar>& a, const CholeskyOptions&
   }
   if (stats.kind == FactorKind::Simple) {
     s.simple.analyze(permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Upper, threads),
-                     std::move(rows.parent), rows.count);
+                     std::move(rows.parent), rows.count, all);
     stats.factor_bytes = s.simple.bytes();
     stats.peak_bytes = stats.factor_bytes + s.nnz * 12;
   } else {
+    Supernodes nodes;
+    with_team(threads, [&] { nodes = find_supernodes(compressed.graph, steps); });
     s.multifrontal.analyze(
-        find_supernodes(compressed.graph, steps),
+        std::move(nodes),
         permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower, threads), all);
     stats.supernodes = s.multifrontal.supernodes();
     stats.factor_bytes = s.multifrontal.factor_bytes();

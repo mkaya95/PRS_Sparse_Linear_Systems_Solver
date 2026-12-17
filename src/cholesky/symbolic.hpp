@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "graph.hpp"
@@ -22,11 +23,15 @@ struct Elimination {
   std::vector<Index> count;     // entries of the first column of step k in L, the diagonal included
   std::vector<std::int64_t> later_ptr;  // the neighbours of step k in the graph that are eliminated after it:
   LargeVector<Index> later;             // the steps later[later_ptr[k]] .. later[later_ptr[k + 1] - 1]
+  // Parts of the tree that different threads can work on: each is a range of steps [first, second) that holds all the
+  // descendants of its steps. In increasing order, and none if the work is not shared.
+  std::vector<std::pair<Index, Index>> domains;
   double entries = 0.0;         // of L
   double squares = 0.0;         // Σ (entries of a column)², the multiply-adds of the factorization
 };
 // Takes any order of the vertices and replaces it by an equivalent postorder, which gives the same fill. The
-// time is almost proportional to the size of the graph, not of L.
+// time is almost proportional to the size of the graph, not of L. This, find_supernodes and by_rows share their work
+// with the team that calls them (see team.hpp). The result does not depend on it.
 Elimination eliminate(const Graph& graph, const std::vector<Index>& order);
 
 // post[k] is the k-th node of a forest, with children before parents and every subtree contiguous.
@@ -42,8 +47,8 @@ struct Supernodes {
   std::vector<Index> start;
   std::vector<Index> parent;                 // supernode, -1 for a root
   std::vector<std::int64_t> row_ptr;
-  std::vector<Index> rows;
-  std::vector<Index> place;
+  LargeVector<Index> rows;
+  LargeVector<Index> place;
   std::vector<std::int64_t> child_ptr;       // children of s: child[child_ptr[s]] ..., in increasing order
   std::vector<Index> child;
   std::vector<std::int64_t> factor_ptr;      // where the (columns + rows) x columns block of s starts in L

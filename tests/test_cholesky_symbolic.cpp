@@ -8,6 +8,7 @@
 #include "../src/cholesky/graph.hpp"
 #include "../src/cholesky/nested_dissection.hpp"
 #include "../src/cholesky/symbolic.hpp"
+#include "../src/cholesky/team.hpp"
 #include "ssolve/generators.hpp"
 #include "ssolve/lower_csc.hpp"
 #include "test_util.hpp"
@@ -327,6 +328,69 @@ TEST(compressing_groups_exactly_the_equal_rows) {
         CHECK(found.insert(small.graph.adj[k]).second);
       }
       CHECK(found == expected);
+    }
+  }
+}
+
+TEST(a_team_shares_every_chunk_once_and_hands_on_exceptions) {
+  for (const int threads : {1, 3}) {
+    for (const Index n : {0, 1, 10, 11, 95}) {
+      std::vector<int> seen(static_cast<std::size_t>(n), 0);
+      with_team(threads, [&] {
+        for_chunks(n, 10, [&](Index begin, Index end) {
+          for (Index i = begin; i < end; ++i) ++seen[i];
+        });
+      });
+      CHECK(std::all_of(seen.begin(), seen.end(), [](int times) { return times == 1; }));
+    }
+    bool caught = false;
+    try {
+      with_team(threads, [] {
+        for_chunks(100, 10, [](Index begin, Index) {
+          if (begin == 50) throw std::bad_alloc();
+        });
+      });
+    } catch (const std::bad_alloc&) {
+      caught = true;
+    }
+    CHECK(caught);
+  }
+}
+
+TEST(threads_do_not_change_the_symbolic_factorization) {
+  std::mt19937 rng(11);
+  std::vector<Graph> graphs;
+  for (const double entries : {1.2, 3.0}) {
+    graphs.push_back(graph(with_repeated_rows(random_pattern(rng, 1200, entries / 1200), rng)));
+  }
+  graphs.push_back(graph(lower_from_csr(make_stencil(Stencil::Poisson2D, 90))));
+  graphs.push_back(graph(lower_from_csr(make_stencil(Stencil::Point27, 16))));
+  for (const Graph& full : graphs) {
+    const CompressedGraph small = compress(full);
+    for (const std::vector<Index>& order :
+         {amd_order(small.graph), nested_dissection_order(small.graph), natural(small.graph.size())}) {
+      const Elimination one = eliminate(small.graph, order);
+      const Supernodes nodes = find_supernodes(small.graph, one);
+      const RowElimination rows = by_rows(small, one);
+      CHECK(one.domains.empty());
+      for (const int threads : {2, 5}) {
+        Elimination many;
+        Supernodes other;
+        RowElimination other_rows;
+        with_team(threads, [&] {
+          many = eliminate(small.graph, order);
+          other = find_supernodes(small.graph, many);
+          other_rows = by_rows(small, many);
+        });
+        CHECK(!many.domains.empty());
+        CHECK(one.order == many.order && one.parent == many.parent && one.count == many.count);
+        CHECK(one.later_ptr == many.later_ptr && one.later == many.later);
+        CHECK(one.entries == many.entries && one.squares == many.squares);
+        CHECK(nodes.start == other.start && nodes.parent == other.parent && nodes.factor_ptr == other.factor_ptr);
+        CHECK(nodes.row_ptr == other.row_ptr && nodes.rows == other.rows && nodes.place == other.place);
+        CHECK(nodes.child_ptr == other.child_ptr && nodes.child == other.child);
+        CHECK(rows.order == other_rows.order && rows.parent == other_rows.parent && rows.count == other_rows.count);
+      }
     }
   }
 }
