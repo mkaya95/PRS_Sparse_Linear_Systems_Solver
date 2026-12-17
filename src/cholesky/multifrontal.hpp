@@ -225,6 +225,10 @@ class TreeTasks {
 template <class Scalar>
 class MultifrontalFactor {
  public:
+  static constexpr Index kPanel = 64;         // columns factorized before the rows below are updated
+  static constexpr Index kTile = 192;         // rows and columns of a tile
+  static constexpr double kWorthTasks = 4e6;  // multiply-adds in a front that pay for tile tasks
+
   // lower is the lower triangle of P A Pᵀ in the numbering of the supernodes.
   void analyze(Supernodes nodes, PermutedTriangle lower, int threads) {
     nodes_ = std::move(nodes);
@@ -339,12 +343,9 @@ class MultifrontalFactor {
     return static_cast<std::size_t>(nodes_.below(s)) * nodes_.below(s) * sizeof(Scalar);
   }
 
-  static constexpr Index kPanel = 64;   // columns factorized before the rows below are updated
-  static constexpr Index kTile = 192;   // rows and columns of a tile
   static constexpr Index kWide = 768;   // columns that a product changes at once when there are no tiles
   // Wide fronts change group by group but their update at once, and both must add up in the same order.
   static_assert(kTile == kDepth);
-  static constexpr double kWorthTasks = 4e6;  // multiply-adds in a front that pay for tile tasks
 
   // C -= A·A1ᴴ, where A1 is the first `columns` rows of A, for the part of C on and below its diagonal. As tasks, one
   // for each tile, or in as few products as possible, because each one copies its factors.

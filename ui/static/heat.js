@@ -1,5 +1,5 @@
 "use strict";
-// Grijanje: a flat in winter, heated live. Every picture is the solution of one sparse linear system, computed by our
+// Primjena: a flat in winter, heated live. Every picture is the solution of one sparse linear system, computed by our
 // solver on this computer (apps/heat.cpp). Without the server a recording of the same simulation is shown.
 
 (() => {
@@ -441,12 +441,12 @@
   }
 
   const parts = { picture, fresh, scaleBar, readings, NX, NY };
-  P08.tabs.splice(1, 0, {
-    id: "grijanje", title: "Grijanje", filters: [],
+  P08.tabs.push({
+    id: "grijanje", title: "Primjena",
     async render(root) {
-      root.append(h("h2", { style: { "margin-top": 0 } }, "Kako ugrijati stan"),
+      root.append(h("h2", null, "Grijanje stana"),
         h("p", { class: "note" }, "Napolju je zima, a stan je danima bio prazan. Svaka slika je rješenje rijetkog sistema jednačina, po jedna "
-          + "nepoznata za svaki kvadratić od 2,5 cm, i računa ga naš solver."));
+          + "nepoznata za svaki kvadratić od 2,5 cm, a svaku računa ssolve."));
       const flat = fresh();
       if (!isSaved()) {
         try {

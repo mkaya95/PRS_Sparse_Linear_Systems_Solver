@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--data-dir", default=str(compare.ROOT / "data"))
     parser.add_argument("--matrices", default=None, help="comma-separated names; default all and a regular mesh")
     parser.add_argument("--quick", action="store_true", help="only the professor's matrices")
-    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--threads", default=None, help="counts to record, like 1,2,4; default as in compare.py")
     parser.add_argument("--machine", default=None, help="name of this machine; default from its processor")
     parser.add_argument("--out", default=None, help="folder for the files, instead of the one of the machine")
     args = parser.parse_args()
@@ -47,21 +47,23 @@ def main():
         about = compare.name_values(run("bench_direct", "--describe", 1).stdout)
         out = compare.ROOT / "results" / (args.machine or compare.machine_name(about["cpu_model"])) / "prikaz"
     out.mkdir(parents=True, exist_ok=True)
-    cpus, _ = compare.cpu_order(os.sched_getaffinity(0))
+    cpus, cores = compare.cpu_order(os.sched_getaffinity(0))
+    threads = args.threads or ",".join(map(str, compare.default_threads(cores)))
+    most = max(int(count) for count in threads.split(","))
     env, prefix = None, ()
-    if args.threads <= len(cpus):
-        pinned = ",".join(map(str, cpus[:args.threads]))
-        env, prefix = run_bench.thread_environment(pinned, args.threads), run_bench.pin_prefix(pinned)
+    if most <= len(cpus):
+        pinned = ",".join(map(str, cpus[:most]))
+        env, prefix = run_bench.thread_environment(pinned, most), run_bench.pin_prefix(pinned)
     failures = 0
     for name, spec in specs.items():
         if spec is None:
             print(f"{name}: nema je u {args.data_dir}", file=sys.stderr)
             failures += 1
             continue
-        plan = compare.name_values(run("bench_direct", "--matrix", spec, "--plan", 1, "--threads", args.threads).stdout)
+        plan = compare.name_values(run("bench_direct", "--matrix", spec, "--plan", 1, "--threads", most).stdout)
         too_big = compare.skip_reason("ours-cholesky", plan.get("peak_bytes", 0), plan.get("input_mb", 0),
                                       compare.available_bytes())
-        done = run("cholesky_view", "--matrix", spec, "--threads", args.threads, "--trace", 0 if too_big else 1,
+        done = run("cholesky_view", "--matrix", spec, "--threads", threads, "--trace", 0 if too_big else 1,
                    "--out", out / f"{name.replace(':', '-')}.json", env=env, prefix=prefix)
         if done.returncode != 0:
             print(f"{name}: {done.stderr.strip()}", file=sys.stderr)

@@ -83,7 +83,7 @@ def job_for(request):
     commands = [["./run.sh", "bench", "--matrices", matrices, "--threads", counts, "--solvers", ",".join(solvers),
                  "--repeat", str(repeat), "--machine", machine, "--allow-battery"]]
     if "ours-cholesky" in solvers:
-        commands.append(["./run.sh", "prikaz", "--matrices", matrices, "--threads", str(max(threads)),
+        commands.append(["./run.sh", "prikaz", "--matrices", matrices, "--threads", counts,
                          "--machine", machine])
     return Job(", ".join(chosen), commands)
 

@@ -1,6 +1,6 @@
 "use strict";
-// Kako radi: why the order of elimination matters, on a mesh small enough to watch. This part is computed here,
-// in the browser, by the definition. The second part shows the orders our solver found on a larger mesh.
+// Metoda: what each step of the solver does and how the threads share it, and why the order of elimination matters, on a
+// mesh small enough to watch. The mesh is computed here, in the browser, by the definition.
 
 (() => {
   let side = 11;
@@ -169,48 +169,38 @@
       h("div", { class: "pictures" }, panels.map((p) => p.element)));
   }
 
-  // Which points our solver leaves for last on a regular mesh: the more columns depend on one, the darker.
-  function separators(view) {
-    const n = view.mesh.side, levels = ramp("ramp-lo", "ramp-hi", 12);
-    return h("div", { class: "pictures" }, [["minimum-degree", "Minimalni stepen"], ["nested-dissection", "Nested dissection"]].map(([key, title]) => {
-      const codes = view.mesh[key], size = view.orderings.find((o) => o.name === key);
-      const canvas = h("canvas", { class: "square", width: n, height: n, role: "img", "aria-label": title });
-      const context = canvas.getContext("2d"), image = context.createImageData(n, n);
-      const most = Math.floor(Math.log2(view.n));
-      for (let v = 0; v < n * n; ++v) {
-        const level = Math.max(0, codes.charCodeAt(v) - 48 - (most - 11));
-        image.data.set([...levels[Math.min(11, level)], 255], 4 * v);
-      }
-      context.putImageData(image, 0, 0);
-      return h("figure", null, h("figcaption", null, h("h3", null, title),
-        h("span", null, `${format.short(size.nnz_l)} nenula u L, ${format.short(size.flops)} operacija`)), canvas);
-    }));
-  }
+  const STEPS = [
+    ["Uređivanje", "Nađe redoslijed eliminacije sa malo popunjavanja: minimalni stepen, a za velike matrice i nested dissection.",
+      "Minimalni stepen je sekvencijalan. Nested dissection niti rade zajedno: polovine grafa su nezavisne, "
+        + "veliki graf ukrupnjavaju zajedno, a više separatora probaju istovremeno."],
+    ["Analiza", "Bez računanja brojeva odredi gdje su nenule faktora, koje kolone čine guste blokove i "
+        + "šta od čega zavisi.",
+      "Svaka nit dobije svoja podstabla, jer se njihove kolone ne preklapaju."],
+    ["Faktorizacija", "Računa A = L·Lᴴ, blok po blok od listova stabla ka korijenu.",
+      "Podstabla su nezavisni zadaci. Blok počinje kad se završe svi ispod njega, što prati atomski brojač. "
+        + "Velike blokove pri vrhu niti dijele na pločice 192 × 192."],
+    ["Rješavanje", "Naprijed kroz L, pa nazad kroz Lᴴ. Isti faktor rješava koliko god desnih strana.",
+      "Isto stablo zadataka, prvo od listova ka korijenu, pa od korijena ka listovima."],
+  ];
 
   P08.tabs.push({
-    id: "kako", title: "Kako radi", filters: [],
+    id: "metoda", title: "Metoda",
     render(root) {
-      const small = h("div"), large = h("div");
+      const small = h("div");
       root.append(
-        h("h2", { style: { "margin-top": 0 } }, "Zašto je redoslijed najvažniji"),
-        h("p", { class: "note" }, "Svaka tačka mreže je jedna nepoznata. Kad se nepoznata eliminiše, svi njeni preostali susjedi se međusobno "
-          + "povežu. Svaka nova veza je nenula više u faktoru L. Rješenje je uvijek isto, a posao nije."),
-        small, large,
-        h("h2", null, "Koraci solvera"),
-        h("ol", { class: "steps" }, [
-          ["Uređivanje", "Nađe redoslijed sa malo popunjavanja. Krene minimalnim stepenom, a za velike mreže proba i nested dissection i zadrži bolji."],
-          ["Analiza", "Bez računanja brojeva odredi gdje će biti nenule, koje kolone čine guste blokove i šta od čega zavisi."],
-          ["Faktorizacija", "Računa A = L·Lᴴ blok po blok. Nezavisna podstabla rade različite niti, a velike blokove niti dijele."],
-          ["Rješavanje", "Naprijed kroz L, pa nazad kroz Lᴴ. Isti faktor može riješiti koliko god desnih strana."],
-        ].map(([title, text]) => h("li", { class: "card" }, h("h3", null, title), h("p", null, text)))));
+        h("section", null, h("h2", null, "Koraci solvera i podjela na niti"),
+          h("p", null, "Sparse Cholesky: matrica A se rastavi na L·Lᴴ, pa se sistem riješi sa dva trougaona sistema. "
+            + "Rezultat je do zadnjeg bita isti za svaki broj niti."),
+          h("div", { class: "scroll" }, h("table", { class: "prose" },
+            h("thead", null, h("tr", null, h("th", null, "Korak"), h("th", null, "Šta radi"), h("th", null, "Kako ga niti dijele"))),
+            h("tbody", null, STEPS.map(([name, what, how]) =>
+              h("tr", null, h("td", null, h("b", null, name)), h("td", null, what), h("td", null, how))))))),
+        h("section", null, h("h2", null, "Zašto je redoslijed važan"),
+          h("p", null, "Svaka tačka mreže je jedna nepoznata. Kad se nepoznata eliminiše, svi njeni preostali susjedi se međusobno "
+            + "povežu, a svaka nova veza je nenula više u faktoru L. Nested dissection uz to ostavlja polovine koje ništa ne dijele, pa ih različite niti rade istovremeno."),
+          small));
       smallMesh(small);
-      const name = "poisson2d:255";
-      if (!viewSource(name)) return null;
-      return loadView(name).then((view) => large.append(
-        h("h2", null, "Redoslijed koji nalazi naš solver"),
-        h("p", { class: "note" }, `Mreža ${view.mesh.side}×${view.mesh.side}. Tamnije tačke idu kasnije, jer od njih zavisi više kolona. `
-          + "Kod nested dissection se vide linije koje mrežu dijele na polovine, pa opet na polovine. Polovine su nezavisne, pa ih niti rade istovremeno."),
-        separators(view)));
+      P08.iterative(root);
     },
   });
 })();

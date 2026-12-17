@@ -2,18 +2,22 @@
 //   - the non-zeros of A, of P A Pᵀ and of L, counted in grid x grid blocks. L is drawn as it is stored, in
 //     dense blocks that also hold a few zeros; nnz_l below does not count those
 //   - the size of L and the arithmetic without an ordering and with each of ours
-//   - the tree of the tasks, and a recording of which thread did which one when
+//   - for each of our orderings, how much of the arithmetic is in the longest chain of steps that wait for each other.
+//     No number of threads makes the factorization faster than that
+//   - the graph of A in the plane, with neighbouring vertices joined until few enough are left
+//   - for every number of threads, the tree of the tasks and a recording of which thread did which one when
 //   - for poisson2d:N, where on the mesh each ordering puts its separators
 //
-// Usage: cholesky_view --matrix SPEC --out FILE [--threads 4] [--repeat 5] [--grid 160] [--trace 1]
+// Usage: cholesky_view --matrix SPEC --out FILE [--threads 1,2,4] [--repeat 5] [--grid 160] [--trace 1]
 //
-// SPEC is as for bench_direct. The recording is the fastest of --repeat factorizations. --trace 0 leaves it out,
-// for a matrix whose factor does not fit in memory. The file appears whole, also if the program is stopped.
+// SPEC is as for bench_direct. A recording is the fastest of --repeat factorizations. --trace 0 leaves them out, for a
+// matrix whose factor does not fit in memory. The file appears whole, also if the program is stopped.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -22,6 +26,7 @@
 #include "amd_order.hpp"
 #include "cli.hpp"
 #include "graph.hpp"
+#include "graph_drawing.hpp"
 #include "multifrontal.hpp"
 #include "nested_dissection.hpp"
 #include "ssolve/cholesky.hpp"
@@ -39,7 +44,8 @@ namespace {
 
 struct Options {
   std::string spec, out;
-  int threads, repeats, grid;
+  std::vector<int> threads;  // increasing
+  int repeats, grid;
   bool trace;
 };
 
@@ -176,6 +182,7 @@ std::string units_json(const Supernodes& nodes, const TreeTasks& tasks, const Un
 
 // The recording, with the thousands of short tasks joined into what can be seen: work of one kind on one unit
 // without a visible pause. `busy` is the time each thread worked, before that.
+// Times are in hundred-thousandths of `seconds`.
 std::string trace_json(const Trace& trace, const Units& units, double seconds, int threads) {
   struct Span {
     int thread;
@@ -195,29 +202,160 @@ std::string trace_json(const Trace& trace, const Units& units, double seconds, i
       const Index unit = units.of[event.node];
       if (spans.size() > own) {
         Span& last = spans.back();
-        if (last.unit == unit && last.kind == event.kind && event.start - last.end < seconds / 1000) {
+        if (last.unit == unit && last.kind == event.kind && event.start - last.end < seconds / 500) {
           last.end = event.end;
           continue;
         }
-        if (last.end - last.start < seconds / 4000) spans.pop_back();
+        if (last.end - last.start < seconds / 2000) spans.pop_back();
       }
       spans.push_back({t, unit, event.kind, event.start, event.end});
     }
   }
-  return "{\"cpu\":" + json_string(collect_manifest().cpu_model) + ",\"threads\":" + std::to_string(threads) +
-         ",\"seconds\":" + number(seconds) + ",\"busy\":" + json_list(busy, [](double b) { return number(b); }) +
+  const auto ticks = [&](double time) { return std::to_string(std::llround(1e5 * time / seconds)); };
+  return "\"seconds\":" + number(seconds) + ",\"busy\":" + json_list(busy, [](double b) { return number(b); }) +
          ",\"spans\":" + json_list(spans, [&](const Span& span) {
            return "[" + std::to_string(span.thread) + "," + std::to_string(span.unit) + "," +
-                  std::to_string(static_cast<int>(span.kind)) + "," + number(span.start) + "," +
-                  number(span.end - span.start) + "]";
-         }) + "}";
+                  std::to_string(static_cast<int>(span.kind)) + "," + ticks(span.start) + "," +
+                  ticks(span.end - span.start) + "]";
+         });
+}
+
+// The arithmetic of a factorization, and what of it is in the longest chain of steps that wait for each other: if
+// every front is one step, and if the large ones are split into tiles. Assembly is not counted.
+struct Chains {
+  double work = 0.0, fronts = 0.0, tiles = 0.0;
+};
+
+// The longest chain inside front s. It repeats the loops of MultifrontalFactor::factor_node.
+double chain_in_front(const Supernodes& nodes, Index s) {
+  using Factor = MultifrontalFactor<double>;
+  const double work = supernode_work(nodes, s);
+  if (work <= Factor::kWorthTasks) return work;
+  const double tile = Factor::kTile;
+  const std::int64_t columns = nodes.columns(s), height = columns + nodes.below(s);
+  const auto tile_rows = [&](std::int64_t rows) { return std::min(tile, static_cast<double>(rows)); };
+  double chain = 0.0;
+  for (std::int64_t left = 0; left < columns; left += Factor::kTile) {
+    const std::int64_t right = std::min(left + Factor::kTile, columns);
+    for (std::int64_t j = left; j < right; j += Factor::kPanel) {
+      const double width = static_cast<double>(std::min<std::int64_t>(Factor::kPanel, right - j));
+      const double before = static_cast<double>(j - left);
+      chain += width * width * (before / 2 + width / 6);                                // the block on the diagonal
+      chain += tile_rows(height - j) * width * (before + width / 2);                    // a tile of the rows below it
+    }
+    if (right < columns) chain += tile_rows(height - right) * tile * static_cast<double>(right - left);
+  }
+  return chain + tile_rows(nodes.below(s)) * tile_rows(nodes.below(s)) * static_cast<double>(columns);
+}
+
+Chains chains_of(const Supernodes& nodes) {
+  Chains out;
+  std::vector<double> fronts(static_cast<std::size_t>(nodes.size())), tiles(fronts.size());
+  for (Index s = 0; s < nodes.size(); ++s) {  // children come first
+    const double work = supernode_work(nodes, s);
+    out.work += work;
+    fronts[s] += work;
+    tiles[s] += std::min(work, chain_in_front(nodes, s));
+    out.fronts = std::max(out.fronts, fronts[s]);
+    out.tiles = std::max(out.tiles, tiles[s]);
+    if (nodes.parent[s] < 0) continue;
+    fronts[nodes.parent[s]] = std::max(fronts[nodes.parent[s]], fronts[s]);
+    tiles[nodes.parent[s]] = std::max(tiles[nodes.parent[s]], tiles[s]);
+  }
+  return out;
+}
+
+// [x, y, rows, first column of L] of every drawn vertex, the longer side from 0 to 1000, and for each the neighbours
+// with larger numbers. Only vertices that one task eliminates are joined, so that each has the colour of a thread.
+// Those without neighbours are only counted.
+std::string graph_json(const CompressedGraph& compressed, const std::vector<Index>& new_index, const Supernodes& nodes,
+                       const Units& units) {
+  // The vertices that have neighbours, and their graph.
+  std::vector<Index> vertex, number(static_cast<std::size_t>(compressed.graph.size()), -1);
+  Graph graph;
+  graph.ptr.assign(1, 0);
+  std::int64_t alone = 0;
+  for (Index v = 0; v < compressed.graph.size(); ++v) {
+    if (compressed.graph.ptr[v] == compressed.graph.ptr[v + 1]) {
+      alone += compressed.graph.weight[v];
+    } else {
+      number[v] = static_cast<Index>(vertex.size());
+      vertex.push_back(v);
+    }
+  }
+  for (const Index v : vertex) {
+    for (std::int64_t k = compressed.graph.ptr[v]; k < compressed.graph.ptr[v + 1]; ++k) {
+      graph.adj.push_back(number[compressed.graph.adj[k]]);
+    }
+    graph.ptr.push_back(static_cast<std::int64_t>(graph.adj.size()));
+    graph.weight.push_back(compressed.graph.weight[v]);
+  }
+  std::vector<Index> unit_of_column(new_index.size());
+  for (Index s = 0; s < nodes.size(); ++s) {
+    std::fill(unit_of_column.begin() + nodes.start[s], unit_of_column.begin() + nodes.start[s + 1], units.of[s]);
+  }
+  const auto column_of = [&](Index v) { return new_index[compressed.member[compressed.member_ptr[vertex[v]]]]; };
+  std::vector<Index> part(static_cast<std::size_t>(graph.size()));
+  for (Index v = 0; v < graph.size(); ++v) part[v] = unit_of_column[column_of(v)];
+  const ssolve_view::Drawing drawing = ssolve_view::draw(graph, part);
+  const Graph& drawn = drawing.level.graph;
+  std::vector<Index> column(static_cast<std::size_t>(drawn.size()), nodes.start.back());
+  for (Index v = 0; v < graph.size(); ++v) {
+    Index& first = column[drawing.level.group[v]];
+    first = std::min(first, column_of(v));
+  }
+
+  ssolve_view::Point low{1e300, 1e300}, high{-1e300, -1e300};
+  for (const auto& p : drawing.at) {
+    low = {std::min(low.x, p.x), std::min(low.y, p.y)};
+    high = {std::max(high.x, p.x), std::max(high.y, p.y)};
+  }
+  const double scale = 1000.0 / std::max({high.x - low.x, high.y - low.y, 1e-9});
+  std::string vertices = "[", edges = "[";
+  for (Index v = 0; v < drawn.size(); ++v) {
+    if (v > 0) vertices += ',';
+    vertices += "[" + std::to_string(std::lround(scale * (drawing.at[v].x - low.x))) + "," +
+                std::to_string(std::lround(scale * (drawing.at[v].y - low.y))) + "," + std::to_string(drawn.weight[v]) +
+                "," + std::to_string(column[v]) + "]";
+    std::vector<Index> larger;
+    std::copy_if(drawn.adj.begin() + drawn.ptr[v], drawn.adj.begin() + drawn.ptr[v + 1], std::back_inserter(larger),
+                 [&](Index u) { return u > v; });
+    edges += (v > 0 ? "," : "") + json_list(larger, [](Index u) { return std::to_string(u); });
+  }
+  return "{\"alone\":" + std::to_string(alone) + ",\"vertices\":" + vertices + "],\"edges\":" + edges + "]}";
+}
+
+// The fastest of several factorizations, recorded.
+template <class Scalar>
+std::string run_json(const LowerCsc<Scalar>& a, const Supernodes& nodes, const std::vector<Index>& new_index,
+                     const std::vector<Index>& order, int threads, int repeats) {
+  set_threads(threads);
+  const TreeTasks tasks(nodes, threads);
+  const Units units = units_of(nodes, tasks);
+  MultifrontalFactor<Scalar> factor;
+  factor.analyze(nodes, permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower), threads);
+  std::string best;
+  double fastest = 0.0;
+  for (int repeat = 0; repeat <= repeats; ++repeat) {
+    Trace trace(threads);
+    const Index failed = factor.factorize(a.val.data(), &trace);
+    const double seconds = trace.now();
+    if (failed >= 0) throw NotPositiveDefinite(order[failed]);
+    if (repeat == 0) continue;  // the first one also gets its memory from the system
+    if (best.empty() || seconds < fastest) {
+      fastest = seconds;
+      best = trace_json(trace, units, seconds, threads);
+    }
+  }
+  return "{\"threads\":" + std::to_string(threads) + ",\"units\":" + units_json(nodes, tasks, units) + "," + best + "}";
 }
 
 template <class Scalar>
 std::string view(const LowerCsc<Scalar>& a, const Options& options) {
   const bool is_complex = sizeof(Scalar) == sizeof(Complex);
   Cholesky<Scalar> solver;
-  solver.analyze(a, {FactorKind::Auto, options.threads > 1});
+  const int most_threads = options.threads.back();
+  solver.analyze(a, {FactorKind::Auto, most_threads > 1});
   const CholeskyStats stats = solver.stats();
 
   const CompressedGraph compressed = compress(graph_of(a.n, a.col_ptr.data(), a.row.data()));
@@ -226,10 +364,15 @@ std::string view(const LowerCsc<Scalar>& a, const Options& options) {
   const Elimination unordered = eliminate(compressed.graph, natural);
   const Elimination by_degree = eliminate(compressed.graph, amd_order(compressed.graph));
   const Elimination dissected =
-      eliminate(compressed.graph, nested_dissection_order(compressed.graph, options.threads));
+      eliminate(compressed.graph, nested_dissection_order(compressed.graph, most_threads));
   const auto size_json = [&](const char* name, const Elimination& steps) {
     return std::string("{\"name\":\"") + name + "\",\"nnz_l\":" + number(static_cast<std::int64_t>(steps.entries)) +
-           ",\"flops\":" + number(is_complex ? 4.0 * steps.squares : steps.squares) + "}";
+           ",\"flops\":" + number(is_complex ? 4.0 * steps.squares : steps.squares);
+  };
+  const auto ours_json = [&](const char* name, const Elimination& steps) {
+    const Chains chains = chains_of(find_supernodes(compressed.graph, steps));
+    return size_json(name, steps) + ",\"work\":" + number(chains.work) + ",\"chain_fronts\":" + number(chains.fronts) +
+           ",\"chain_tiles\":" + number(chains.tiles) + "}";
   };
 
   const Elimination& used = stats.ordering == OrderingKind::NestedDissection ? dissected : by_degree;
@@ -238,8 +381,6 @@ std::string view(const LowerCsc<Scalar>& a, const Options& options) {
   std::vector<Index> same(static_cast<std::size_t>(a.n));
   std::iota(same.begin(), same.end(), 0);
   const Supernodes nodes = find_supernodes(compressed.graph, used);
-  const TreeTasks tasks(nodes, options.threads);
-  const Units units = units_of(nodes, tasks);
 
   Index shortest = a.n, longest = 0;
   std::vector<Index> length(static_cast<std::size_t>(a.n));
@@ -261,12 +402,13 @@ std::string view(const LowerCsc<Scalar>& a, const Options& options) {
                      ",\"vertices\":" + std::to_string(compressed.graph.size()) + ",\"kind\":\"" +
                      to_string(stats.kind) + "\",\"ordering\":\"" + to_string(stats.ordering) +
                      "\",\"supernodes\":" + std::to_string(nodes.size()) + ",\"factor_bytes\":" +
-                     number(stats.factor_bytes) + ",\"orderings\":[" + size_json("natural", unordered) + "," +
-                     size_json("minimum-degree", by_degree) + "," + size_json("nested-dissection", dissected) +
+                     number(stats.factor_bytes) + ",\"orderings\":[" + size_json("natural", unordered) + "}," +
+                     ours_json("minimum-degree", by_degree) + "," + ours_json("nested-dissection", dissected) +
                      "],\"grid\":" + std::to_string(std::min<Index>(a.n, options.grid)) +
                      ",\"a\":\"" + picture_of(a, same, options.grid) + "\",\"ordered\":\"" +
                      picture_of(a, new_index, options.grid) + "\",\"factor\":\"" + picture_of(nodes, options.grid) +
-                     "\",\"units\":" + units_json(nodes, tasks, units);
+                     "\",\"graph\":" +
+                     graph_json(compressed, new_index, nodes, units_of(nodes, TreeTasks(nodes, most_threads)));
 
   const std::string mesh = "poisson2d:";
   if (options.spec.rfind(mesh, 0) == 0) {
@@ -278,25 +420,30 @@ std::string view(const LowerCsc<Scalar>& a, const Options& options) {
   }
 
   if (options.trace) {
-    MultifrontalFactor<Scalar> factor;
-    factor.analyze(nodes, permute_triangle(a.n, a.col_ptr.data(), a.row.data(), new_index, Triangle::Lower),
-                   options.threads);
-    std::string best;
-    double fastest = 0.0;
-    for (int repeat = 0; repeat <= options.repeats; ++repeat) {
-      Trace trace(options.threads);
-      const Index failed = factor.factorize(a.val.data(), &trace);
-      const double seconds = trace.now();
-      if (failed >= 0) throw NotPositiveDefinite(rows.order[failed]);
-      if (repeat == 0) continue;  // the first one also gets its memory from the system
-      if (best.empty() || seconds < fastest) {
-        fastest = seconds;
-        best = trace_json(trace, units, seconds, options.threads);
-      }
-    }
-    json += ",\"trace\":" + best;
+    json += ",\"cpu\":" + json_string(collect_manifest().cpu_model) + ",\"runs\":" +
+            json_list(options.threads, [&](int threads) {
+              return run_json(a, nodes, new_index, rows.order, threads, options.repeats);
+            });
   }
   return json + "}\n";
+}
+
+// "4,1,2" -> {1, 2, 4}
+std::vector<int> thread_counts(const std::string& text) {
+  std::vector<int> counts;
+  for (std::size_t from = 0; from <= text.size();) {
+    const std::size_t comma = std::min(text.find(',', from), text.size());
+    const std::string one = text.substr(from, comma - from);
+    const bool is_number = one.find_first_not_of("0123456789") == std::string::npos;
+    if (one.empty() || one.size() > 4 || !is_number || std::stoi(one) < 1) {
+      throw std::runtime_error("--threads needs numbers like 1,2,4");
+    }
+    counts.push_back(std::stoi(one));
+    from = comma + 1;
+  }
+  std::sort(counts.begin(), counts.end());
+  counts.erase(std::unique(counts.begin(), counts.end()), counts.end());
+  return counts;
 }
 
 }  // namespace
@@ -304,11 +451,14 @@ std::string view(const LowerCsc<Scalar>& a, const Options& options) {
 int main(int argc, char** argv) {
   try {
     const ssolve_cli::Args args(argc, argv, {"matrix", "out", "threads", "repeat", "grid", "trace"});
-    const Options options{args.required("matrix"),         args.required("out"),
-                          args.get_count("threads", 4, 1), args.get_count("repeat", 5, 1),
-                          args.get_count("grid", 160, 1),  args.get_count("trace", 1) != 0};
+    const Options options{args.required("matrix"),
+                          args.required("out"),
+                          thread_counts(args.get("threads", "1,2,4")),
+                          args.get_count("repeat", 5, 1),
+                          args.get_count("grid", 160, 1),
+                          args.get_count("trace", 1) != 0};
     if (options.grid > 1024) throw std::runtime_error("--grid is at most 1024");
-    set_threads(options.threads);
+    set_threads(options.threads.back());
     const HpdInput input = load_hpd_input(options.spec);
     write_file_atomically(options.out, input.is_complex ? view(input.complex, options) : view(input.real, options));
     std::printf("%s: %s\n", hpd_display_name(options.spec).c_str(), options.out.c_str());

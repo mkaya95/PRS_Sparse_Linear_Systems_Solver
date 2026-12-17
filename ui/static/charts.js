@@ -5,33 +5,20 @@ const PHASES = [["analyze_s", "analiza"], ["factor_s", "faktorizacija"], ["solve
 const phaseColours = (ours) => [1, 2, 3].map((i) => `var(--${ours ? "ours" : "other"}-${i})`);
 
 const phaseLegend = () => legend([
-  ...PHASES.map(([, name], i) => [name, [phaseColours(true)[i], phaseColours(false)[i]]]),
-  ["Plavo je naš solver, sivo Eigen.", []]]);
+  ...PHASES.map(([, name], i) => [name, [phaseColours(true)[i], phaseColours(false)[i]]]), ["ssolve u boji, ostali sivo", []]]);
 
 // One solver on one matrix: its time split into phases. longest is the time of the full width.
-function timeBar(e, longest, name, detail) {
-  const ours = e.solver.startsWith("ours");
-  const row = h("div", { class: `bar-row${ours ? " ours" : ""}` },
-    h("div", { class: "name" }, name, detail ? h("small", null, detail) : null));
-  if (!solved(e)) {
-    const status = P08.data.statuses[e.status] || e.status;
-    const reason = (e.reason || "").replace(/(\d)\.(\d)/g, "$1,$2");
-    row.append(h("div", { class: "bar" }, h("span", { class: "why" }, reason ? `${status}: ${reason}` : status)));
-    return row;
-  }
-  const colours = phaseColours(ours);
-  const bar = h("div", { class: "bar" },
-    // 76% leaves room for the number behind the longest bar.
-    PHASES.map(([key], i) => h("i", { style: { width: `${(76 * e[key]) / longest}%`, background: colours[i] } })),
-    h("b", null, format.time(e.total_s)));
-  tip.on(bar, `${P08.data.labels[e.solver]}, ${format.threads(e.threads)}`, [
+function timeBar(e, longest) {
+  const colours = phaseColours(e.solver.startsWith("ours"));
+  return tip.on(h("div", { class: "bar" },
+    // 78% leaves room for the number behind the longest bar.
+    PHASES.map(([key], i) => h("i", { style: { width: `${(78 * e[key]) / longest}%`, background: colours[i] } })),
+    h("b", null, format.time(e.total_s))), `${solverName(e.solver)}, ${format.threads(e.threads)}`, [
     ...PHASES.map(([key, phase], i) => ({ value: format.time(e[key]), label: phase, colour: colours[i] })),
     { value: format.time(e.total_s), label: `ukupno, medijan od ${e.repeats}` },
     { value: `${format.time(e.min_s)} – ${format.time(e.max_s)}`, label: "raspon" },
-    ...(e.unstable ? [{ value: "nestabilno", label: "dva prolaza se razlikuju preko 10%" }] : []),
+    ...(e.unstable ? [{ value: "nestabilno", label: "dva prolaza se razlikuju preko 10 %" }] : []),
   ]);
-  row.append(bar);
-  return row;
 }
 
 // 0 and round steps up to at least `highest`.
@@ -43,32 +30,41 @@ function niceTicks(highest, count) {
   return ticks;
 }
 
-// series: [{name, colour, points: [[threads, y]]}]. ideal adds the dashed line y = threads.
-function lineChart(series, { ideal = false, yFormat = format.ratio, label = "" } = {}) {
-  const [width, height, left, right, top, bottom] = [300, 190, 46, 12, 10, 24];
+// series: [{name, colour, points: [[threads, y]]}], named at their right ends. ideal(threads) is drawn dashed.
+function lineChart(series, { ideal = null, yFormat = format.ratio, label = "", most = 0 } = {}) {
+  const longest = Math.max(ideal ? 7 : 0, ...series.map((s) => s.name.length));
+  const [width, height, left, right, top, bottom] = [520, 290, 52, 18 + 6.4 * longest, 12, 38];
   const xs = [...new Set(series.flatMap((s) => s.points.map((p) => p[0])))].sort((a, b) => a - b);
   const [xMin, xMax] = [xs[0], xs[xs.length - 1]];
-  const ticks = niceTicks(Math.max(...series.flatMap((s) => s.points.map((p) => p[1]))), 4);
-  const yMax = ticks[ticks.length - 1];
+  const highest = Math.max(most, ...series.flatMap((s) => s.points.map((p) => p[1])));
+  const ticks = niceTicks(highest, 5), yMax = ticks[ticks.length - 1];
   const x = (v) => left + ((v - xMin) / (xMax - xMin || 1)) * (width - left - right);
   const y = (v) => height - bottom - (v / yMax) * (height - top - bottom);
   const cross = svg("line", { y1: top, y2: height - bottom, stroke: "var(--axis)", visibility: "hidden" });
   const chart = svg("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": label }, cross);
+  const text = (content, attributes) => {
+    const element = svg("text", attributes);
+    element.textContent = content;
+    chart.append(element);
+  };
   for (const tick of ticks) {
-    chart.append(svg("line", { x1: left, x2: width - right, y1: y(tick), y2: y(tick), stroke: tick ? "var(--grid)" : "var(--axis)" }),
-      svg("text", { x: left - 6, y: y(tick) + 4, "text-anchor": "end" }, tick ? yFormat(tick) : "0"));
+    chart.append(svg("line", { x1: left, x2: width - right, y1: y(tick), y2: y(tick), stroke: tick ? "var(--grid)" : "var(--axis)" }));
+    text(tick ? yFormat(tick) : "0", { x: left - 8, y: y(tick) + 4, "text-anchor": "end" });
   }
-  let last = -Infinity;
-  for (const value of xs) {
-    if (x(value) - last < 16) continue;  // the labels would touch
-    last = x(value);
-    chart.append(svg("text", { x: last, y: height - 7, "text-anchor": "middle" }, String(value)));
-  }
+  for (const value of xs) text(String(value), { x: x(value), y: height - bottom + 17, "text-anchor": "middle" });
+  text("broj niti", { x: (left + width - right) / 2, y: height - 4, "text-anchor": "middle" });
   if (ideal) {
-    const end = Math.min(xMax, yMax);
-    chart.append(svg("line", { x1: x(xMin), y1: y(xMin), x2: x(end), y2: y(end), stroke: "var(--ink-2)",
-      "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+    const inside = xs.filter((v) => ideal(v) <= yMax);
+    if (inside.length > 1) {
+      chart.append(svg("polyline", { points: inside.map((v) => `${x(v)},${y(ideal(v))}`).join(" "), fill: "none", stroke: "var(--ink-2)",
+        "stroke-width": 1.2, "stroke-dasharray": "5 4" }));
+    }
   }
+  // The names at the ends keep apart from each other.
+  const names = series.map((s) => ({ s, at: y(s.points[s.points.length - 1][1]) })).sort((a, b) => a.at - b.at);
+  if (ideal && ideal(xMax) <= yMax) names.push({ s: { name: "idealno" }, at: y(ideal(xMax)) });
+  names.sort((a, b) => a.at - b.at).forEach((name, i) => { if (i) name.at = Math.max(name.at, names[i - 1].at + 15); });
+  names.forEach(({ s, at }) => text(s.name, { x: width - right + 9, y: at + 4, class: s.colour ? "label" : "" }));
   for (const s of series) {
     chart.append(svg("polyline", { points: s.points.map((p) => `${x(p[0])},${y(p[1])}`).join(" "), fill: "none",
       stroke: s.colour, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }),
@@ -85,7 +81,7 @@ function lineChart(series, { ideal = false, yFormat = format.ratio, label = "" }
     tip.show(event, format.threads(nearest), [
       ...series.flatMap((s) => s.points.filter((p) => p[0] === nearest)
         .map((p) => ({ value: yFormat(p[1]), label: s.name, colour: s.colour }))),
-      ...(ideal ? [{ value: yFormat(nearest), label: "idealno" }] : []),
+      ...(ideal ? [{ value: yFormat(ideal(nearest)), label: "idealno" }] : []),
     ]);
   });
   chart.addEventListener("pointerleave", () => {
@@ -114,11 +110,12 @@ function logDots(rows, { limit = null, tick = format.ten } = {}) {
     ticks.map((t) => h("span", { class: "tick", style: { left: at(10 ** t) } }, tick(t))))));
 }
 
-// A canvas that is sharp on every screen and repaints when its size changes. draw works in CSS pixels.
-function sharpCanvas(height, draw) {
-  const canvas = h("canvas", { class: "smooth", style: { height: `${height}px` } });
+// A canvas that is sharp on every screen and repaints when its size changes. draw works in CSS pixels. Without a height
+// the styles give it.
+function sharpCanvas(fixed, draw) {
+  const canvas = h("canvas", { class: "smooth", style: fixed ? { height: `${fixed}px` } : {} });
   const paint = () => {
-    const width = canvas.clientWidth, scale = devicePixelRatio || 1;
+    const width = canvas.clientWidth, height = fixed || canvas.clientHeight, scale = devicePixelRatio || 1;
     if (!width) return;
     if (canvas.width !== Math.round(width * scale)) canvas.width = Math.round(width * scale);
     if (canvas.height !== Math.round(height * scale)) canvas.height = Math.round(height * scale);

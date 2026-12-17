@@ -80,6 +80,23 @@ def comparison(path):
             "matrices": [{"name": name, **sizes.get(name, {})} for name in order]}
 
 
+def thumbnail(path, side=20):
+    """The picture of A in a view (Picture::text in apps/cholesky_view.cpp) with at most `side` blocks in a row."""
+    with open(path, encoding="utf-8") as f:
+        view = json.load(f)
+    cells, grid = view.get("a", ""), view.get("grid", 0)
+    size = min(side, grid)
+    out = ["0"] * (size * (size + 1) // 2)
+    place = 0
+    for row in range(grid):
+        for col in range(row + 1):
+            r, c = row * size // grid, col * size // grid
+            small = r * (r + 1) // 2 + c
+            out[small] = max(out[small], cells[place])
+            place += 1
+    return "".join(out)
+
+
 def views_in(folder):
     return sorted(path.stem for path in (folder / VIEWS).glob("*.json"))
 
@@ -92,7 +109,8 @@ def machines(results_dir=None):
         path, views = folder / COMPARISON, views_in(folder)
         if not path.exists() and not views:
             continue
-        machine = {"name": folder.name, "views": views, "entries": [], "matrices": [], "about": None, "iterative": []}
+        machine = {"name": folder.name, "views": views, "entries": [], "matrices": [], "about": None, "iterative": [],
+                   "thumbs": {name: thumbnail(folder / VIEWS / f"{name}.json") for name in views}}
         if path.exists():
             try:
                 machine.update(comparison(path))
