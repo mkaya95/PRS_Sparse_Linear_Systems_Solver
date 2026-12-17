@@ -19,10 +19,8 @@ namespace ssolve::cholesky {
 std::vector<Index> nested_dissection_order(const Graph& graph, int threads = 1,
                                            double squares_to_beat = std::numeric_limits<double>::infinity());
 
-// The two halves and the separator of a graph, each vertex with its part. Empty if the separator is too large to beat
-// squares_to_beat.
+// The two halves and the separator of a graph, each vertex with its part.
 enum Part : signed char { kLeft = 0, kRight = 1, kSeparator = 2 };
-std::vector<Part> find_separator(const Graph& graph,
-                                 double squares_to_beat = std::numeric_limits<double>::infinity());
+std::vector<Part> find_separator(const Graph& graph);
 
 }  // namespace ssolve::cholesky

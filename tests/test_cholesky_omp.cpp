@@ -3,6 +3,7 @@
 #include <numeric>
 #include <random>
 #include <set>
+#include <tuple>
 #include <vector>
 
 #include "../src/cholesky/graph.hpp"
@@ -20,10 +21,11 @@ using namespace ssolve;
 namespace {
 
 template <class Scalar>
-std::vector<Scalar> solve(const LowerCsc<Scalar>& a, const std::vector<Scalar>& b, int threads) {
+std::vector<Scalar> solve(const LowerCsc<Scalar>& a, const std::vector<Scalar>& b, int threads,
+                          FactorKind kind = FactorKind::Multifrontal) {
   set_threads(threads);
   Cholesky<Scalar> solver;
-  solver.analyze(a, {FactorKind::Multifrontal, threads > 1});
+  solver.analyze(a, {kind, threads > 1});
   solver.factorize(a);
   std::vector<Scalar> x(b.size());
   solver.solve(b.data(), x.data());
@@ -37,13 +39,13 @@ bool same_bits(const std::vector<Scalar>& a, const std::vector<Scalar>& b) {
 }
 
 template <class Scalar>
-void check_thread_counts(const LowerCsc<Scalar>& a) {
+void check_thread_counts(const LowerCsc<Scalar>& a, FactorKind kind = FactorKind::Multifrontal) {
   const std::vector<Scalar> expected = known_solution<Scalar>(a.n);
   std::vector<Scalar> b(expected.size());
   multiply(a, expected.data(), b.data());
-  const std::vector<Scalar> sequential = solve(a, b, 1);
+  const std::vector<Scalar> sequential = solve(a, b, 1, kind);
   CHECK(relative_residual(a, b.data(), sequential.data()) < 1e-13);
-  for (const int threads : {2, 3, 4, 8}) CHECK(same_bits(sequential, solve(a, b, threads)));
+  for (const int threads : {2, 3, 4, 8}) CHECK(same_bits(sequential, solve(a, b, threads, kind)));
 }
 
 // Many separate grids, so the tree has many independent subtrees.
@@ -73,6 +75,60 @@ TEST(real_results_do_not_depend_on_the_threads) {
 TEST(complex_results_do_not_depend_on_the_threads) {
   check_thread_counts(forest(1, 90));
   check_thread_counts(forest(25, 30));
+}
+
+TEST(the_row_by_row_factorization_does_not_depend_on_the_threads) {
+  check_thread_counts(lower_from_csr(make_stencil(Stencil::Poisson2D, 120)), FactorKind::Simple);
+  check_thread_counts(forest(1, 90), FactorKind::Simple);
+  check_thread_counts(forest(25, 30), FactorKind::Simple);
+}
+
+// Whichever thread finds a pivot that is not positive first, the first one in the order of elimination is reported.
+TEST(the_row_by_row_factorization_reports_the_same_failure) {
+  std::mt19937 rng(4);
+  for (int trial = 0; trial < 6; ++trial) {
+    LowerCsc<Complex> a = trial % 2 == 0 ? forest(1, 100) : forest(20, 30);
+    for (int k = 0; k < 1 + trial; ++k) {
+      const Index j = static_cast<Index>(rng() % static_cast<unsigned>(a.n));
+      for (std::int64_t p = a.col_ptr[j]; p < a.col_ptr[j + 1]; ++p) {
+        if (a.row[p] == j) a.val[p] = -1.0;
+      }
+    }
+    Index expected = -1;
+    for (const int threads : {1, 2, 5}) {
+      set_threads(threads);
+      Cholesky<Complex> solver;
+      solver.analyze(a, {FactorKind::Simple, threads > 1});
+      Index failed = -1;
+      try {
+        solver.factorize(a);
+      } catch (const NotPositiveDefinite& e) {
+        failed = e.row;
+      }
+      CHECK(failed >= 0);
+      if (threads == 1) expected = failed;
+      CHECK_EQ(failed, expected);
+    }
+  }
+  set_threads(1);
+}
+
+// One grid that gets minimum degree and one that gets nested dissection, both large enough for the threads.
+TEST(the_ordering_chosen_does_not_depend_on_the_threads) {
+  for (const auto& [stencil, side, ordering] : {std::tuple(Stencil::Poisson2D, 230, OrderingKind::MinimumDegree),
+                                                std::tuple(Stencil::Point27, 38, OrderingKind::NestedDissection)}) {
+    const LowerCsc<double> a = lower_from_csr(make_stencil(stencil, side));
+    double flops = 0.0;
+    for (const int threads : {1, 2, 4}) {
+      set_threads(threads);
+      Cholesky<double> solver;
+      solver.analyze(a, {FactorKind::Auto, threads > 1});
+      CHECK(solver.stats().ordering == ordering);
+      if (threads == 1) flops = solver.stats().flops;
+      CHECK(solver.stats().flops == flops);
+    }
+  }
+  set_threads(1);
 }
 
 // Two blocks of 250 rows that are each connected to the same 850 rows: fronts with more columns, and more rows below
