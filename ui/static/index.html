@@ -3,32 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rijetki linearni sistemi: naš Cholesky i Eigen</title>
+<title>ssolve</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <div class="wide">
-    <h1>Rijetki linearni sistemi</h1>
-    <p>Naš Cholesky solver u poređenju sa Eigenom. Projekat P08, Tim 1.</p>
-    <nav id="tabs" role="tablist" aria-label="Dijelovi prikaza"></nav>
-  </div>
+<header id="bar">
+  <a class="mark" href="#matrice">ssolve</a>
+  <nav id="tabs" aria-label="Dijelovi stranice"></nav>
+  <div id="where"></div>
 </header>
-<main class="wide" id="page" tabindex="-1"><p class="note">Učitavanje rezultata…</p></main>
+<div id="body">
+  <aside id="list" aria-label="Matrice" hidden></aside>
+  <main id="page" tabindex="-1"><p class="note">Učitavanje rezultata…</p></main>
+</div>
 <div id="tip" role="status" hidden></div>
 <script src="base.js"></script>
 <script src="charts.js"></script>
-<script src="overview.js"></script>
+<script src="execution.js"></script>
+<script src="matrix.js"></script>
+<script src="results.js"></script>
+<script src="mesh.js"></script>
+<script src="history.js"></script>
 <script src="flat.js"></script>
 <script src="heat.js"></script>
 <script src="heat-data.js"></script>
 <script src="heat-saved.js"></script>
-<script src="matrix.js"></script>
-<script src="mesh.js"></script>
-<script src="scaling.js"></script>
-<script src="accuracy.js"></script>
 <script src="run.js"></script>
-<script src="history.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

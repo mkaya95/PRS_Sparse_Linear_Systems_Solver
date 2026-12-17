@@ -1,5 +1,5 @@
 "use strict";
-// Pokreni: measures chosen matrices on this computer through run.sh and shows the output as it comes.
+// Mjerenje: adds a matrix, measures the chosen ones on this computer through run.sh, and shows the output as it comes.
 
 (() => {
   let polling = false;
@@ -7,13 +7,13 @@
   const post = (address, body) => getJson(address, {
     method: "POST", headers: { "X-P08": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-  function checks(title, items, isChecked) {
+  function checks(title, items, isChecked, changed, tight) {
     const boxes = items.map(([value, text, note]) => {
-      const box = h("input", { type: "checkbox", value });
+      const box = h("input", { type: "checkbox", value, onchange: changed });
       box.checked = isChecked(value);
       return [box, h("label", null, box, text, note ? h("span", { class: "note small" }, note) : null)];
     });
-    return { element: h("fieldset", null, h("legend", null, title), h("div", { class: "checks" }, boxes.map(([, label]) => label))),
+    return { element: h("fieldset", null, h("legend", null, title), h("div", { class: `checks${tight ? " tight" : ""}` }, boxes.map(([, label]) => label))),
       chosen: () => boxes.filter(([box]) => box.checked).map(([box]) => box.value) };
   }
 
@@ -47,9 +47,8 @@
       if (!ran.length) return;
       P08.state.machine = mine.name;
       P08.state.threads = null;
-      after.append(h("h2", null, "Rezultat"), phaseLegend(),
-        h("div", { class: "matrices" }, ran.map((matrix) => P08.matrixCard(mine, matrix, Math.max(...threadCounts(mine)), true))),
-        h("p", { class: "note", style: { "margin-top": "12px" } }, `Sačuvano u results/${mine.name}. Klik na ime matrice otvara njen prikaz.`));
+      after.append(h("p", null, `Rezultati su sačuvani u results/${mine.name}. Otvori: `,
+        ran.flatMap((matrix, i) => [i ? ", " : "", h("a", { class: "mono", href: `#matrice/${encodeURIComponent(matrix.name)}` }, matrix.name)])));
     } catch (error) {
       state.textContent = error.message;
     } finally {
@@ -80,49 +79,64 @@
     return [button, input];
   }
 
-  function form(root, options, job, added) {
-    const problem = h("p", { class: "problem", role: "alert" }), output = h("div");
+  function form(options, job, added) {
+    const problem = h("p", { class: "problem", role: "alert" }), output = h("div"), command = h("pre", { class: "command" });
     const first = options.matrices.find((x) => x.name === "pegase_8") || options.matrices[0];
+    const request = () => ({ matrices: matrices.chosen(), threads: threads.chosen().map(Number), solvers: solvers.chosen(),
+      repeat: Number(repeat.value), machine: name.value.trim() });
+    const say = () => {
+      const r = request();
+      command.textContent = `./run.sh bench --matrices ${r.matrices.join(",")} --threads ${r.threads.join(",")} --solvers ${r.solvers.join(",")} `
+        + `--repeat ${r.repeat} --machine ${r.machine}`;
+    };
     const matrices = checks("Matrice", options.matrices.map((x) => [x.name, x.name, `${format.number(x.megabytes, x.megabytes < 10 ? 1 : 0)} MB`]),
-      (name) => name === (added || (first && first.name)));
-    const threads = checks("Niti", options.threads.map((t) => [String(t), String(t)]),
-      (t) => t === "1" || Number(t) === Math.min(4, options.cores));
-    const solvers = checks("Solveri", options.solvers.map((s) => [s, P08.data.labels[s]]), (s) => !/-(md|pnd)$/.test(s));
-    const repeat = h("input", { type: "number", min: 2, max: 50, value: 4, style: { width: "5em" } });
-    const name = h("input", { type: "text", value: options.machine, style: { width: "13em" } });
+      (other) => other === (added || (first && first.name)), say);
+    const threads = checks("Niti", options.threads.map((t) => [String(t), String(t)]), () => true, say, true);
+    const solvers = checks("Solveri", options.solvers.map((s) => [s, solverName(s)]), (s) => !/-(md|pnd)$/.test(s), say);
+    const repeat = h("input", { type: "number", min: 2, max: 50, value: 4, style: { width: "5em" }, oninput: say });
+    const name = h("input", { type: "text", value: options.machine, style: { width: "13em" }, oninput: say });
     const start = h("button", { class: "btn main", type: "button", onclick: async () => {
       problem.textContent = "";
       try {
-        await post("api/run", { matrices: matrices.chosen(), threads: threads.chosen().map(Number), solvers: solvers.chosen(),
-          repeat: Number(repeat.value), machine: name.value.trim() });
+        await post("api/run", request());
         follow(output, name.value.trim());
       } catch (error) {
         problem.textContent = error.message;
       }
     } }, "Pokreni");
-    root.append(
-      options.matrices.length ? matrices.element
-        : h("p", { class: "note" }, `U folderu ${options.data_dir} još nema matrica. Preuzima ih ./run.sh setup, a možete dodati i svoju.`),
-      h("div", { class: "filters" }, upload(problem, (matrix) => P08.open("pokreni", null, matrix)),
-        h("span", { class: "note small" }, "Matrix Market (.mtx) ili redovi „red kolona vrijednost“ (.txt). Mora biti simetrična ili Hermitska i pozitivno definitna.")),
-      threads.element, solvers.element,
-      h("div", { class: "filters" }, h("label", null, "Ponavljanja", repeat), h("label", null, "Naziv rezultata", name)),
-      h("div", { class: "filters" }, start, h("span", { class: "note small" }, "Prvo pokretanje kompajlira program, što traje par minuta.")),
-      problem, output);
+    say();
     if (job) follow(output, options.machine);
+    return [
+      h("section", null, h("h2", null, "Dodaj matricu"), FORMAT(),
+        h("div", { class: "filters" }, upload(problem, (matrix) => P08.open("mjerenje", null, matrix)),
+          h("span", { class: "note small" }, `Čuva se u ${options.data_dir}.`))),
+      h("section", null, h("h2", null, "Pokreni mjerenje"),
+        h("p", null, "Mjeri vremena, pa snimi rad niti. Na kraju su matrice u listi i imaju sve prikaze."),
+        options.matrices.length ? matrices.element
+          : h("p", { class: "note" }, `U folderu ${options.data_dir} još nema matrica. Preuzima ih ./run.sh setup, a možete dodati i svoju.`),
+        threads.element, solvers.element,
+        h("div", { class: "filters" }, h("label", null, "Ponavljanja", repeat), h("label", null, "Naziv rezultata", name)),
+        h("p", { class: "note small", style: { "margin-bottom": "6px" } }, "Ista mjerenja iz terminala:"), command,
+        h("div", { class: "filters", style: { "margin-top": "16px" } }, start,
+          h("span", { class: "note small" }, "Prvo pokretanje kompajlira program, što traje par minuta.")),
+        problem, output)];
   }
 
+  const FORMAT = () => h("p", null, "Matrica mora biti simetrična ili Hermitska i pozitivno definitna. Može biti "
+    + "Matrix Market fajl (.mtx) ili tekst (.txt) sa redovima „red kolona vrijednost“, a kompleksne vrijednosti se pišu kao realni i imaginarni dio.");
+
   P08.tabs.push({
-    id: "pokreni", title: "Pokreni", filters: [], withoutData: true,
+    id: "mjerenje", title: "Mjerenje",
     async render(root, m, added) {
-      root.append(h("h2", { style: { "margin-top": 0 } }, "Mjerenje na ovom računaru"));
-      if (isSaved()) {
-        root.append(h("p", { class: "note" }, "Ovo je sačuvani prikaz. Za pokretanje preuzmite projekat i upišite ", h("code", null, "./run.sh ui"), "."));
-        return;
-      }
-      const { options, job } = await getJson("api/run?options=1&offset=1000000000");
-      if (options.why_not) root.append(h("p", { class: "note" }, options.why_not));
-      else form(root, options, job, added);
+      const { options, job } = isSaved() ? { options: null, job: null } : await getJson("api/run?options=1&offset=1000000000");
+      if (options && !options.why_not) return root.append(...form(options, job, added));
+      return root.append(
+        h("section", null, h("h2", null, "Mjerenje i nove matrice"),
+          h("p", null, options ? options.why_not : "Ovo je sačuvana stranica, bez servera. Mjeriti se može u preuzetom projektu, na Linuxu ili WSL2.")),
+        h("section", null, h("h2", null, "Svoja matrica iz terminala"), FORMAT(),
+          h("pre", null, ["cp moja.mtx data/", "./run.sh bench  --matrices moja     # vremena svih solvera",
+            "./run.sh prikaz --matrices moja     # struktura i snimak niti",
+            "./run.sh ui                         # ova stranica, sa novom matricom u listi"].join("\n"))));
     },
   });
 })();

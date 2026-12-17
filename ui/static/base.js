@@ -47,8 +47,12 @@ const format = {
     }
     return format.number(value);
   },
+  bytes(value) {
+    const large = value >= 2 ** 30;
+    return `${format.digits3(value / (large ? 2 ** 30 : 2 ** 20))} ${large ? "GB" : "MB"}`;
+  },
   ratio: (value) => `${format.digits3(value)}×`,
-  percent: (share) => `${format.number(100 * share)}%`,
+  percent: (share) => `${format.number(100 * share)} %`,
   // 2.6e-16 -> "2,6·10⁻¹⁶"
   power(value) {
     if (!(value > 0)) return value === 0 ? "0" : "nije broj";
@@ -58,6 +62,12 @@ const format = {
   ten: (exponent) => `10${String(exponent).replace(/./g, (c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c] || "⁻")}`,
   threads: (count) => (count === 1 ? "1 nit" : `${count} niti`),
 };
+const solverName = (solver) => ({ "ours-cholesky": "ssolve", "ours-cg": "ssolve CG" }[solver]
+  || (P08.data.labels[solver] || solver).replace(/^Eigen /, ""));
+const shortName = (solver) => solverName(solver).replace(/ \(.*/, "");
+// poisson2d:255 is a mesh that cholesky_view makes itself. Its file is called poisson2d-255.
+const matrixName = (file) => file.replace(/^(poisson2d|poisson3d|point27)-/, "$1:");
+const fileName = (matrix) => matrix.replace(":", "-");
 
 // ---------- tooltip ----------
 
@@ -97,10 +107,9 @@ const tip = {
 
 // ---------- shared pieces ----------
 
-function tile(label, value, sub) {
-  return h("div", { class: "card tile" }, h("div", { class: "label" }, label), h("div", { class: "value" }, value),
-    h("div", { class: "sub" }, sub));
-}
+// items: [[name, value, remark]]
+const figures = (items) => h("dl", { class: "figures" }, items.filter(Boolean).map(([name, value, remark]) =>
+  h("div", null, h("dt", null, name), h("dd", null, value, remark ? h("small", null, remark) : null))));
 
 // columns: [[title, isNumber]], rows: lists of text
 function table(columns, rows, title = "Tabela") {
@@ -169,7 +178,7 @@ function shownThreads(m) {
 
 // Where the view of a matrix is: at the chosen machine, or at another one that has it.
 function viewSource(name) {
-  const file = name.replace(":", "-");
+  const file = fileName(name);
   const from = [machine(), ...P08.data.machines].find((m) => m && m.views.includes(file));
   return from ? { machine: from.name, file } : null;
 }

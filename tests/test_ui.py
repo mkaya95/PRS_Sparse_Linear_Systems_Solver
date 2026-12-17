@@ -93,6 +93,14 @@ class Data(InFolder):
         self.assertTrue(machines["b"]["error"] and machines["c"]["error"])
         self.assertEqual((machines["d"]["views"], machines["d"]["entries"]), (["hood"], []))
 
+    def test_a_thumbnail_keeps_the_strongest_block(self):
+        path = self.folder / "slika.json"
+        path.write_text(json.dumps({"grid": 4, "a": "9" + "01" + "200" + "0003"}))
+        self.assertEqual(data.thumbnail(path, 2), "923")
+        self.assertEqual(data.thumbnail(path), "9" + "01" + "200" + "0003")
+        path.write_text("{}")
+        self.assertEqual(data.thumbnail(path), "")
+
     def test_only_listed_views_are_found(self):
         self.write_view("stroj", "hood")
         (self.folder / "tajna.json").write_text("{}")
@@ -156,28 +164,47 @@ class View(InFolder):
         self.assertEqual(view["mesh"]["side"], 40)
         self.assertEqual(len(view["mesh"]["nested-dissection"]), 1600)
 
-    def test_the_units_are_a_tree_and_the_recording_fits_it(self):
-        view = self.view("poisson2d:60", "--threads", 3, "--repeat", 2)
-        units, trace = view["units"], view["trace"]
-        columns = 0
-        for index, (first, own, end, parent, work) in enumerate(units):
-            self.assertTrue(0 <= first <= own < end <= 3600 and work > 0)
-            columns += end - own
-            if parent >= 0:
-                self.assertLess(parent, index)
-                self.assertTrue(units[parent][0] <= first and end <= units[parent][1])
-        self.assertEqual(columns, 3600)  # every column of L belongs to one unit
-        self.assertEqual((trace["threads"], len(trace["busy"])), (3, 3))
-        ended = [0.0] * 3
-        for thread, unit, kind, start, duration in trace["spans"]:
-            self.assertTrue(0 <= unit < len(units) and 0 <= kind <= 3)
-            self.assertGreaterEqual(start, ended[thread] - 1e-6)
-            ended[thread] = start + duration
-            self.assertLessEqual(ended[thread], trace["seconds"] + 1e-6)
-        self.assertLessEqual(max(trace["busy"]), trace["seconds"] + 1e-6)
+    def test_the_units_are_a_tree_and_the_recordings_fit_it(self):
+        view = self.view("poisson2d:60", "--threads", "1,3", "--repeat", 2)
+        self.assertEqual([run["threads"] for run in view["runs"]], [1, 3])
+        for run in view["runs"]:
+            units, columns = run["units"], 0
+            for index, (first, own, end, parent, work) in enumerate(units):
+                self.assertTrue(0 <= first <= own < end <= 3600 and work > 0)
+                columns += end - own
+                if parent >= 0:
+                    self.assertLess(parent, index)
+                    self.assertTrue(units[parent][0] <= first and end <= units[parent][1])
+            self.assertEqual(columns, 3600)  # every column of L belongs to one unit
+            self.assertEqual(len(run["busy"]), run["threads"])
+            self.assertLessEqual(max(run["busy"]), run["seconds"] + 1e-6)
+            ended = [0] * run["threads"]
+            for thread, unit, kind, start, duration in run["spans"]:  # times in 1e-5 of the whole run
+                self.assertTrue(0 <= unit < len(units) and 0 <= kind <= 3)
+                self.assertGreaterEqual(start, ended[thread] - 2)
+                ended[thread] = start + duration
+                self.assertLessEqual(ended[thread], 10**5 + 2)
 
-    def test_the_recording_can_be_left_out(self):
-        self.assertNotIn("trace", self.view(self.arrow(), "--trace", 0))
+    def test_the_limits_of_the_speed_up_are_ordered(self):
+        view = self.view("poisson2d:60", "--threads", 2)
+        ours = {o["name"]: o for o in view["orderings"] if "work" in o}
+        self.assertEqual(set(ours), {"minimum-degree", "nested-dissection"})
+        for o in ours.values():
+            self.assertTrue(0 < o["chain_tiles"] <= o["chain_fronts"] <= o["work"])
+        self.assertLess(2 * ours["nested-dissection"]["chain_fronts"], ours["nested-dissection"]["work"])
+
+    def test_the_graph_covers_the_matrix(self):
+        view = self.view("poisson2d:60", "--threads", 2)
+        graph = view["graph"]
+        self.assertEqual(sum(rows for _, _, rows, _ in graph["vertices"]) + graph["alone"], 3600)
+        for x, y, _, column in graph["vertices"]:
+            self.assertTrue(0 <= x <= 1000 and 0 <= y <= 1000 and 0 <= column < 3600)
+        self.assertEqual(len(graph["edges"]), len(graph["vertices"]))
+        for vertex, neighbours in enumerate(graph["edges"]):
+            self.assertTrue(all(vertex < other < len(graph["vertices"]) for other in neighbours))
+
+    def test_the_recordings_can_be_left_out(self):
+        self.assertNotIn("runs", self.view(self.arrow(), "--trace", 0))
 
     def test_an_indefinite_matrix_is_refused_and_leaves_no_file(self):
         bad, out = self.folder / "losa.txt", self.folder / "losa.json"

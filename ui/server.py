@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prikaz rezultata u browseru: poređenje sa Eigenom, unutrašnjost matrica i pokretanje solvera.
+"""Prikaz rezultata u browseru: svaka matrica, rad niti, poređenje sa Eigenom i mjerenje svojih matrica.
 
   python3 ui/server.py [--port 8008]      pa otvoriti ispisanu adresu
   python3 ui/server.py --izvoz FAJL.html  isti prikaz kao jedan HTML fajl, koji se otvara i bez servera
