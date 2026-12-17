@@ -37,6 +37,37 @@ Mjereno je na laptopu (Intel i5-1335U, 8 GB memorije za WSL2, GCC 13.3, Eigen 5.
 
 Sve vrijednosti, po nitima i fazama, ispisuje `./run.sh rezultati`, a prikazuje `./run.sh ui`.
 
+## Paralelizam
+
+![Faktorizacija matrice G3_circuit na 6 niti](docs/niti.gif)
+
+Ovo je snimak jedne stvarne faktorizacije (`G3_circuit`, 1,6 miliona redova). Lijevo je matrica kao graf, a boja pokazuje koja je nit izračunala taj dio. Desno se vidi šta svaka nit radi u tom trenutku. `./run.sh ui` ima isti snimak za svaku matricu i za više brojeva niti.
+
+Svaki korak solvera ima nešto što niti mogu podijeliti:
+
+| Korak | Šta ide istovremeno | Kod |
+| --- | --- | --- |
+| Uređivanje | Nested dissection podijeli graf na dvije nezavisne polovine, pa svaka ide svojoj niti. Niti zajedno i ukrupnjavaju velike grafove i probaju više separatora odjednom. Minimalni stepen ostaje na jednoj niti | `nested_dissection.cpp` |
+| Analiza | Eliminaciono stablo se podijeli na podstabla. Njihove kolone se ne preklapaju, pa svaka nit obrađuje svoja | `symbolic.cpp` |
+| Faktorizacija | Podstabla su nezavisni zadaci. Blok počinje kad se završe svi ispod njega, što prati atomski brojač. Veliki blokovi pri vrhu stabla se dijele na pločice 192 × 192 | `multifrontal.hpp` |
+| Rješavanje | Isto stablo zadataka, prvo od listova ka korijenu, pa nazad | `multifrontal.hpp` |
+
+Pločice su potrebne jer samo stablo nije dovoljno: zadnji, najveći blok bi radila jedna nit dok druge čekaju. Ukupan posao podijeljen najdužim lancem koraka koji čekaju jedan na drugi je granica koju nijedan broj niti ne može preći:
+
+| Matrica | Samo nezavisni blokovi | Uz pločice |
+| --- | ---: | ---: |
+| `pegase_8` | 3,9× | 3,9× |
+| `hood` | 3,5× | 10× |
+| `thermal2` | 3,2× | 20× |
+| `G3_circuit` | 6,5× | 86× |
+| `apache2` | 4,5× | 143× |
+
+Na maloj matrici kao što je `pegase_8` svi blokovi su mali, pa ih se ne isplati dijeliti. Na velikim je stvarna granica računar: kad rade sve niti, dijele memoriju i takt procesora, pa isti posao svakoj traje duže. Stranica to pokazuje odvojeno od čekanja.
+
+Rezultat je do zadnjeg bita isti za svaki broj niti, jer redoslijed sabiranja ne zavisi od toga koja nit radi. To provjeravaju testovi.
+
+Na stranici su za svaku matricu ubrzanje `S(p) = T(1) / T(p)`, efikasnost `S(p) / p` i sekvencijalni dio po Karp–Flattu, odvojeno za svaku fazu.
+
 ## Primjena: grijanje stana
 
 ![Temperatura u stanu tokom 18 sati grijanja](docs/grijanje.gif)
@@ -91,7 +122,7 @@ Podržana su dva formata:
 - Matrix Market (`.mtx`);
 - tekst (`.txt`) kao u profesorovim fajlovima: redovi `red kolona realni imaginarni` ili `red kolona vrijednost`, brojano od 1, sa oba trougla matrice.
 
-Ako matrica nije simetrična ili nije pozitivno definitna, program to javi. Matrica se može dodati i na stranici, u tabu Pokreni. Ostale opcije, npr. `--threads 1,2,4,8` i `--repeat 20`, ispisuje `./run.sh bench --help`.
+Ako matrica nije simetrična ili nije pozitivno definitna, program to javi. Matrica se može dodati i na stranici, u dijelu Mjerenje. Ostale opcije, npr. `--threads 1,2,4,8` i `--repeat 20`, ispisuje `./run.sh bench --help`.
 
 ## Kako čitati rezultate
 
@@ -118,13 +149,13 @@ Rezultati se spremaju u `results/<mašina>/poredjenje.csv`, jedan red po ponavlj
 
 `./run.sh ui` otvara prikaz svih matrica i rezultata. Sačuvani rezultati se vide i na Windowsu, bez kompajliranja: `python ui/server.py`.
 
-- **Pregled**: ko je brži, na kojoj matrici i u kojoj fazi.
-- **Grijanje**: stan koji naš solver grije uživo. Bez kompajliranog programa vrti se snimak.
-- **Matrice**: matrica prije i poslije uređivanja, njen faktor `L`, i animacija stvarnog snimka faktorizacije, na kojoj se vidi šta je radila koja nit.
-- **Kako radi**: animacija eliminacije na maloj mreži, za tri redoslijeda.
-- **Skaliranje** i **Tačnost**: ubrzanje po broju niti, rezidual i greška svih solvera.
-- **Pokreni**: mjerenje izabranih matrica na ovom računaru.
-- **Ranije (CG)**: iterativni solver iz prethodnih faza i zašto se sada poredi direktni.
+- **Matrice**: sve o jednoj matrici. Ubrzanje i efikasnost po nitima i fazama, snimak rada niti, na šta niti troše vrijeme, izgled matrice prije i poslije uređivanja, njen faktor `L`, redoslijedi i poređenje sa drugim solverima.
+- **Rezultati**: sve matrice u jednoj tabeli koja se može sortirati, i ubrzanje prema količini posla.
+- **Metoda**: koraci solvera i njihova podjela na niti, animacija eliminacije na maloj mreži i poređenje sa iterativnim solverom (CG) iz prethodnih faza.
+- **Primjena**: stan koji naš solver grije uživo. Bez kompajliranog programa vrti se snimak.
+- **Mjerenje**: dodavanje svoje matrice i mjerenje na ovom računaru.
+
+Svaki prikaz ima svoju adresu, npr. `http://localhost:8008/#matrice/hood`.
 
 ## Folderi
 
