@@ -50,7 +50,7 @@
         refresh();
       } }, title));
     const cell = (r) => ([, value, text, count], i) => {
-      if (!i) return h("td", null, h("a", { class: "mono", href: `#matrice/${encodeURIComponent(r.name)}` }, r.name));
+      if (!i) return h("td", null, h("a", { href: `#matrice/${encodeURIComponent(r.name)}` }, r.name));
       // The efficiency is the strength of the colour.
       const share = count && value(r) ? Math.min(1, value(r) / count) : 0;
       return h("td", { class: `num${count ? " gain" : ""}`,
@@ -104,12 +104,31 @@
     return chart;
   }
 
+  // The table in a few words: against whom we win, and how much the threads give.
+  function summary(m, threads) {
+    const rows = rowsOf(m, threads).filter((r) => r.ratio);
+    if (!rows.length) return null;
+    const names = (list) => list.map((r) => r.name).join(", ");
+    const faster = rows.filter((r) => r.ratio >= 1.03), tie = rows.filter((r) => r.ratio > 0.97 && r.ratio < 1.03);
+    const slower = rows.filter((r) => r.ratio <= 0.97);
+    const said = [`${threads === 1 ? "Na jednoj niti" : `Sa ${format.threads(threads)}`} naš solver je brži od najbržeg Eigenovog `
+      + `na ${faster.length} od ${rows.length} matrica`];
+    if (tie.length) said.push(`, izjednačen na ${tie.length === 1 ? "jednoj" : tie.length} (${names(tie)})`);
+    if (slower.length) said.push(`, a sporiji na ${slower.length === 1 ? "jednoj" : slower.length} (${names(slower)})`);
+    said.push(".");
+    const gains = rows.map((r) => r.gains.get(threads)).filter(Boolean);
+    if (threads > 1 && gains.length) {
+      said.push(` Ubrzanje od jedne do ${format.threads(threads)} je između ${format.ratio(Math.min(...gains))} i ${format.ratio(Math.max(...gains))}.`);
+    }
+    return h("p", { class: "lead", style: { "margin-bottom": "26px" } }, said.join(""));
+  }
+
   function about(a) {
     const date = `${Number(a.run_id.slice(6, 8))}. ${Number(a.run_id.slice(4, 6))}. ${a.run_id.slice(0, 4)}.`;
     const items = [["Procesor", a.cpu], ["Jezgara", a.physical_cores], ["Memorija", `${String(a.ram_gb).replace(".", ",")} GB`],
       ["Kompajler", a.compiler], ["Eigen", a.eigen_version], ["MKL", a.mkl_version], ["CHOLMOD", a.cholmod_version], ["Kod", a.git_commit],
       ["Mjereno", date]].filter(([, value]) => value);
-    return h("dl", { class: "facts" }, items.map(([name, value]) => h("div", null, h("dt", null, name), h("dd", null, String(value)))));
+    return h("dl", { class: "facts", style: { "max-width": "460px" } }, items.map(([name, value]) => h("div", null, h("dt", null, name), h("dd", null, String(value)))));
   }
 
   P08.tabs.push({
@@ -124,14 +143,15 @@
       fill();
       const chart = threads > 1 ? workChart(m, threads) : null;
       return root.append(
+        summary(m, threads),
         h("section", null, h("h2", null, "Sve matrice"),
           h("p", null, "S(p) je ubrzanje cijelog posla sa p niti, a jača boja znači veću efikasnost. Odnos je vrijeme najbržeg drugog solvera, "
             + "sa najviše toliko niti, podijeljeno vremenom solvera ssolve."),
           counts.length > 1 ? h("div", { class: "filters" }, h("span", { class: "field" }, "Niti",
-            choice(counts.map((c) => [c, String(c)]), threads, (value) => {
-            P08.state.threads = value;
-            P08.render();
-          }, "Broj niti"))) : null, place),
+            Object.assign(choice(counts.map((c) => [c, String(c)]), threads, (value) => {
+              P08.state.threads = value;
+              P08.render();
+            }, "Broj niti"), { className: "threads" }))) : null, place),
         chart ? h("section", null, h("h2", null, "Ubrzanje i količina posla"),
           h("p", null, `Svaka tačka je jedna matrica, sa ${format.threads(threads)}.`), chart) : "",
         h("section", null, h("h2", null, "Kako je mjereno"),
