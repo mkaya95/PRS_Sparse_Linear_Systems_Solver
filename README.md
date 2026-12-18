@@ -4,6 +4,8 @@ Projekat P08, Tim 1: Tarik Fetahović, Hamza Husović, Tarik Lolić, Muhammed Sa
 
 Solver rješava `A·x = b`, gdje je `A` rijetka, simetrična (ili Hermitska) i pozitivno definitna matrica. Radi sa realnim i kompleksnim brojevima, na jednoj ili više niti (OpenMP). Napisan je od početka, bez vanjskih biblioteka. Na svakoj matrici ga poredimo sa onim Eigenovim direktnim solverom koji je na njoj najbrži.
 
+Cijeli projekat, od zadatka do zaključaka, opisuje [završni izvještaj](docs/Zavrsni_izvjestaj_P08.pdf): sve četiri faze, zašto smo brži od Eigena i gdje nismo (sa dokazima iz mjerenja i koda), paralelizam, ograničenje memorijom i CG.
+
 ## Rezultati
 
 Kad oba smiju koristiti više niti, naš solver je brži od najbržeg Eigenovog na 13 od 15 matrica, 1,15–3,01 puta, u prosjeku 1,53 bez `Emilia_923`. Na `pegase_6` je izjednačen, a na `Emilia_923`, najvećoj matrici, CHOLMOD-u treba 7% manje vremena. Na jednoj niti je brži na 11 matrica, do 1,49 puta, na `pegase_6`, `slucajni_graf` i `audikw_1` je izjednačen (razlika ispod 3%), a na `Emilia_923` CHOLMOD-u treba 15% manje vremena. Naš rezidual je svuda najviše 1,2·10⁻¹⁵.
@@ -56,7 +58,7 @@ Sve vrijednosti, po nitima i fazama, ispisuje `./run.sh rezultati`, a prikazuje 
 
 ## Paralelizam
 
-![Faktorizacija matrice G3_circuit na 6 niti](docs/niti.gif)
+![Faktorizacija matrice G3_circuit na 8 niti](docs/niti.gif)
 
 Ovo je snimak jedne stvarne faktorizacije (`G3_circuit`, 1,6 miliona redova). Lijevo je matrica kao graf, a boja pokazuje koja je nit izračunala taj dio. Desno se vidi šta svaka nit radi u tom trenutku. `./run.sh ui` ima isti snimak za svaku matricu i za više brojeva niti.
 
@@ -213,6 +215,7 @@ Svaki prikaz ima svoju adresu, npr. `http://localhost:8008/#matrice/hood`.
 
 ## Dokumenti
 
+- [Završni izvještaj CPU faze](docs/Zavrsni_izvjestaj_P08.pdf): od zadatka do zaključaka, sa rastavljanjem razlike prema Eigenu i analizom memorije
 - [Kako rade naši solveri](docs/kako-radi.md): ideja, koraci i šta je paralelno
 - [Literatura](docs/literatura.md): radovi po kojima je pisan kod i korištene biblioteke
 - [CG solver: komande i mjerenja](docs/cg-komande.md): iterativni solver iz ranijih faza, sa VTune profilima
