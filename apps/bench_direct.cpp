@@ -75,7 +75,10 @@ Solver<Scalar> find_direct_solver(const std::string& name) {
       {"ours-cholesky-simple", ours<Scalar, FactorKind::Simple>},
       {"ours-cholesky-multifrontal", ours<Scalar, FactorKind::Multifrontal>},
       {"eigen-cg", eigen_cg<Scalar>},
+      {"eigen-cg-ic", eigen_cg_ic<Scalar>},
       {"ours-cg", our_cg<Scalar>},
+      {"ours-cg-ic0", our_cg_ic0<Scalar>},
+      {"ours-cg-bj", our_cg_bj<Scalar>},
   };
   const auto found = solvers.find(name);
   if (found != solvers.end()) return found->second;

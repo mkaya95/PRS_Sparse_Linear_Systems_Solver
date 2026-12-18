@@ -92,9 +92,16 @@ TEST(direct_solvers_agree) {
 }
 
 TEST(cg_solves_real_and_complex_systems) {
-  check_agreement<double>(lower_from_csr(make_stencil(Stencil::Poisson2D, 30)),
-                          {{"eigen-cg", eigen_cg<double>}, {"ours-cg", our_cg<double>}}, 1e-7);
-  check_agreement<Complex>(complex_grid(30), {{"eigen-cg", eigen_cg<Complex>}, {"ours-cg", our_cg<Complex>}}, 1e-7);
+  check_agreement<double>(
+      lower_from_csr(make_stencil(Stencil::Poisson2D, 30)),
+      {{"eigen-cg", eigen_cg<double>}, {"eigen-cg-ic", eigen_cg_ic<double>}, {"ours-cg", our_cg<double>}, {"ours-cg-ic0", our_cg_ic0<double>},
+       {"ours-cg-bj", our_cg_bj<double>}},
+      1e-7);
+  check_agreement<Complex>(
+      complex_grid(30),
+      {{"eigen-cg", eigen_cg<Complex>}, {"eigen-cg-ic", eigen_cg_ic<Complex>}, {"ours-cg", our_cg<Complex>}, {"ours-cg-ic0", our_cg_ic0<Complex>},
+       {"ours-cg-bj", our_cg_bj<Complex>}},
+      1e-7);
 }
 
 TEST(our_ordering_fills_in_about_as_little_as_eigens) {

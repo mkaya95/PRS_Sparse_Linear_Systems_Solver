@@ -67,11 +67,23 @@ DirectRun our_cholesky(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scala
                        ssolve::FactorKind kind = ssolve::FactorKind::Auto);
 
 // Conjugate gradient to a relative residual of 1e-10, in at most 2n iterations. Eigen's is its default one,
-// with the Jacobi preconditioner. Ours is the variant that solved the most of these matrices, the fastest:
-// block-Jacobi IC(0) after reverse Cuthill-McKee, with one block per thread.
+// with the Jacobi preconditioner, and our_cg is the same method in our code, so the two take about the same
+// iterations and differ in how fast and how parallel each one is. The other two are ours with incomplete Cholesky
+// without fill, IC(0), after reverse Cuthill-McKee, the preconditioner that needed the fewest iterations. They differ
+// in how its triangular solves are shared: our_cg_ic0 keeps them whole, on one thread, while the threads share the
+// rest of each iteration, and our_cg_bj gives each thread its own diagonal block of the matrix, which drops the
+// entries between the blocks and so takes more iterations. Each runs our sequential code on one thread, where the
+// two are the same, and the OpenMP code on more.
 template <class Scalar>
 DirectRun eigen_cg(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+// Eigen's CG with its strongest preconditioner, IncompleteCholesky, to set against our IC(0).
+template <class Scalar>
+DirectRun eigen_cg_ic(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
 template <class Scalar>
 DirectRun our_cg(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+template <class Scalar>
+DirectRun our_cg_ic0(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
+template <class Scalar>
+DirectRun our_cg_bj(const ssolve::LowerCsc<Scalar>& a, const Scalar* b, Scalar* x);
 
 }  // namespace ssolve_bench
