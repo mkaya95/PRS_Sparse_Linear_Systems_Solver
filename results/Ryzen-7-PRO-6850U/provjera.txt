@@ -1,0 +1,27 @@
+
+pegase_2: red 18482, nenula 231360, kompleksna, niti: 1, krugova: 10
+
+solver                              vrijeme      ostatak
+Eigen::SimplicialLLT               16.32 ms      2.2e-16
+Eigen::SimplicialLDLT              14.35 ms      2.3e-16
+Eigen::CholmodDecomposition        12.47 ms      2.2e-16
+Eigen::PardisoLLT                  39.70 ms      1.7e-16
+ssolve::Cholesky (nas)             10.32 ms      2.3e-16
+
+pegase_6: red 18482, nenula 75312, realna, niti: 1, krugova: 10
+
+solver                              vrijeme      ostatak
+Eigen::SimplicialLLT                6.88 ms      1.3e-16
+Eigen::SimplicialLDLT               6.82 ms      1.4e-16
+Eigen::CholmodDecomposition         6.76 ms      1.4e-16
+Eigen::PardisoLLT                  44.51 ms      1.2e-16
+ssolve::Cholesky (nas)              6.83 ms      1.6e-16
+
+pegase_8: red 18482, nenula 314824, kompleksna, niti: 1, krugova: 10
+
+solver                              vrijeme      ostatak
+Eigen::SimplicialLLT               47.69 ms      2.1e-16
+Eigen::SimplicialLDLT              44.61 ms      2.3e-16
+Eigen::CholmodDecomposition        46.90 ms      1.9e-16
+Eigen::PardisoLLT                 110.30 ms      1.8e-16
+ssolve::Cholesky (nas)             29.80 ms      2.1e-16

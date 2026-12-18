@@ -11,7 +11,7 @@ Repozitorij ima dva solvera za `A·x = b`, gdje je `A` rijetka, simetrična (ili
 | Kad je bolji | teške i srednje velike matrice, više desnih strana | ogromne matrice čiji `L` ne stane u memoriju |
 | Kod | `src/cholesky/`, `include/ssolve/cholesky.hpp` | `include/ssolve/cg.hpp`, `src/backends/` |
 
-Za poređenje sa Eigenom koristimo direktni solver. Profesorove `pegase` matrice su loše uslovljene, pa CG na njima treba previše iteracija. Na i5-1335U naš CG (RCM + IC(0)) za `pegase_6` treba 0,38 s, za `pegase_2` 7,8 s, a na `pegase_8` ne stigne do 1e-10 ni poslije 2n iteracija. Direktni solver ih na jednoj niti riješi za 7, 10 i 26 ms. Poređenje pravi `./run.sh bench --quick --cg`.
+Glavno poređenje sa Eigenom koristi direktni solver. Profesorove `pegase` matrice su loše uslovljene, pa CG na njima treba previše iteracija. Na i5-1335U naš CG (RCM + IC(0)) za `pegase_6` treba 0,38 s, za `pegase_2` 7,8 s, a na `pegase_8` ne stigne do 1e-10 ni poslije 2n iteracija. Direktni solver ih na jednoj niti riješi za 7, 10 i 26 ms. CG se sa Eigenovim poredi posebno: `./run.sh cg` mjeri Eigenov `ConjugateGradient` sa Jacobi i sa `IncompleteCholesky` prekondicionerom, naš CG sa istim Jacobi prekondicionerom, i naš sa IC(0) poslije RCM-a, u dva oblika: sa cijelim IC(0), čija trougaona rješavanja idu na jednoj niti, i sa blok-Jacobi IC(0), gdje svaka nit ima svoj blok. Sve to sa 1, 2, 4, ... niti.
 
 ## Direktni solver
 
