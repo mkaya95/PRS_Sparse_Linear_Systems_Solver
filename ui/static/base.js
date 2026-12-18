@@ -62,9 +62,12 @@ const format = {
   ten: (exponent) => `10${String(exponent).replace(/./g, (c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c] || "⁻")}`,
   threads: (count) => (count === 1 ? "1 nit" : `${count} niti`),
 };
-const solverName = (solver) => ({ "ours-cholesky": "ssolve", "ours-cg": "ssolve CG" }[solver]
+const solverName = (solver) => ({ "ours-cholesky": "ssolve", "ours-cg": "ssolve CG", "ours-cg-ic0": "ssolve CG, IC(0)", "ours-cg-bj": "ssolve CG, blok IC(0)" }[solver]
   || (P08.data.labels[solver] || solver).replace(/^Eigen /, ""));
 const shortName = (solver) => solverName(solver).replace(/ \(.*/, "");
+// Only the library: "CHOLMOD" for every way of calling CHOLMOD.
+const libraryName = (solver) => ({ cholmod: "CHOLMOD", pardiso: "PARDISO", simplicial: "SimplicialLLT", ldlt: "SimplicialLDLT" }[
+  solver.split("-")[1]] || shortName(solver));
 // poisson2d:255 is a mesh that cholesky_view makes itself. Its file is called poisson2d-255.
 const matrixName = (file) => file.replace(/^(poisson2d|poisson3d|point27)-/, "$1:");
 const fileName = (matrix) => matrix.replace(":", "-");

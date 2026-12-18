@@ -41,20 +41,19 @@
     const one = list.find((e) => e.threads === 1), longest = Math.max(...list.map((e) => e.total_s));
     return h("div", { class: "scroll" }, h("table", { class: "timing" },
       h("thead", null, h("tr", null, h("th", { class: "num" }, "Niti"), h("th", null, "Vrijeme"), h("th", { class: "num" }, "Ubrzanje"),
-        h("th", { class: "num" }, "Efikasnost"))),
+        h("th", { class: "num" }, "Efikasnost"), h("th", { class: "num", title: "sekvencijalni dio po Karp–Flattu" }, "Sekv. dio"))),
       h("tbody", null, list.map((e) => h("tr", { class: e.threads === threads ? "chosen" : null },
         h("td", { class: "num" }, String(e.threads)), h("td", { class: "wide" }, timeBar(e, longest)),
         h("td", { class: "num" }, format.ratio(one.total_s / e.total_s)),
-        h("td", { class: "num" }, format.percent(one.total_s / e.total_s / e.threads)))))));
+        h("td", { class: "num" }, format.percent(one.total_s / e.total_s / e.threads)),
+        h("td", { class: "num" }, e.threads > 1 ? format.percent(sequentialPart(one.total_s / e.total_s, e.threads)) : ""))))));
   }
 
   // Which phase keeps the solver from the ideal speed-up.
   function behindIdeal(one, now, threads) {
-    const late = PHASES.map(([key, phase]) => [phase, now[key] - one[key] / threads]).sort((a, b) => b[1] - a[1]);
-    const gap = late.reduce((sum, [, seconds]) => sum + Math.max(0, seconds), 0);
-    if (!(gap > 0)) return null;
-    return h("p", { class: "small" }, `Idealno bi sa ${format.threads(threads)} trajalo ${format.time(one.total_s / threads)}. `
-      + `Od razlike najveći dio nosi ${late[0][0]}, ${format.percent(late[0][1] / gap)}.`);
+    if (!(now.total_s > one.total_s / threads)) return null;
+    return h("p", { class: "small note" }, `Idealno bi sa ${format.threads(threads)} trajalo ${format.time(one.total_s / threads)}. `
+      + "Sekvencijalni dio je po Karp–Flattu: koliki bi dio posla morao ići na jednoj niti da se dobije ovo ubrzanje.");
   }
 
   function speed(m, name, threads) {
@@ -75,15 +74,9 @@
       place.replaceChildren(speedChart(m, name));
     };
     fill();
-    const gain = now && one.total_s / now.total_s;
-    return section("ubrzanje", "Ubrzanje", "Cijeli posao: analiza, faktorizacija i rješavanje za jednu desnu stranu.",
-      threads > 1 && now ? figures([
-        ["Vrijeme", format.time(now.total_s), `na jednoj niti ${format.time(one.total_s)}`],
-        ["Ubrzanje", format.ratio(gain), `sa ${format.threads(threads)}`],
-        ["Efikasnost", format.percent(gain / threads), "ubrzanje po niti"],
-        ["Sekvencijalni dio", format.percent(sequentialPart(gain, threads)), "po Karp–Flattu"]])
-        : figures([["Vrijeme", format.time(one.total_s), "na jednoj niti"]]),
-      h("div", { class: "sides", style: { "margin-top": "26px" } },
+    return section("ubrzanje", "Ubrzanje", "Cijeli posao za jednu desnu stranu (analiza, faktorizacija i rješavanje), "
+      + "ili samo jedna faza. Naš solver i Eigenove biblioteke, svaki prema sebi na jednoj niti.",
+      h("div", { class: "sides" },
         h("div", null, pick, place),
         h("div", null, timings(list, threads),
           h("div", { style: { margin: "12px 0" } }, legend(PHASES.map(([, phase], i) => [phase, phaseColours(true)[i]]))),
@@ -207,6 +200,39 @@
 
   // ---------- the page ----------
 
+  const IN_PHASE = { analiza: "u analizi", faktorizacija: "u faktorizaciji", "rješavanje": "u rješavanju" };
+  const withThreads = (count) => (count === 1 ? "na jednoj niti" : `sa ${format.threads(count)}`);
+
+  // What the matrix is and what the measurement says about it, in a few sentences.
+  function lede(m, name, threads, complex, known) {
+    const out = [];
+    if (complex !== undefined) {
+      out.push(h("p", { class: "lead" }, `${complex ? "Kompleksna Hermitska" : "Realna simetrična"} pozitivno definitna matrica`
+        + (known.kind ? `: ${known.kind}.` : ".")));
+    }
+    const list = ofMatrix(m, name, "ours-cholesky"), one = list.find((e) => e.threads === 1);
+    const now = list.find((e) => e.threads === threads) || one;
+    if (!now) return out;
+    const said = [`${withThreads(now.threads).replace(/^./, (c) => c.toUpperCase())} naš solver riješi sistem za `,
+      h("b", null, format.time(now.total_s))];
+    const versus = now.versus, other = versus && entry(m, name, versus.solver, versus.threads);
+    if (other) {
+      said.push(`, a najbrži Eigenov, ${libraryName(versus.solver)} ${withThreads(versus.threads)}, za ${format.time(other.total_s)}. `,
+        versus.ratio >= 1.03 ? h("b", null, `Naš je ${format.digits3(versus.ratio)} puta brži.`)
+          : versus.ratio > 0.97 ? "Praktično su izjednačeni." : `Eigenov je ${format.digits3(1 / versus.ratio)} puta brži.`);
+    } else said.push(".");
+    out.push(h("p", { class: "lead" }, ...said));
+    if (one && now.threads > 1) {
+      const gain = one.total_s / now.total_s;
+      const late = PHASES.map(([key, phase]) => [phase, now[key] - one[key] / now.threads]).sort((a, b) => b[1] - a[1]);
+      const gap = late.reduce((sum, [, seconds]) => sum + Math.max(0, seconds), 0);
+      out.push(h("p", { class: "lead" }, `Od jedne do ${format.threads(now.threads)} ubrzanje je ${format.ratio(gain)}, `
+        + `a efikasnost ${format.percent(gain / now.threads)}.`
+        + (gap > 0 ? ` Od vremena koje fali do idealnog ubrzanja, ${format.percent(late[0][1] / gap)} se izgubi ${IN_PHASE[late[0][0]]}.` : "")));
+    }
+    return out;
+  }
+
   function facts(measured, view) {
     const n = view ? view.n : measured.n, nnz = view ? view.nnz : measured.nnz, items = [];
     if (n) items.push(["Redova", format.number(n)], ["Nenula u A", format.number(nnz)]);
@@ -245,24 +271,28 @@
     const complex = view ? view.complex : measured && measured.complex;
     const sections = [speed(m, name, threads), execution(view, threads, name), view ? structure(view) : null,
       view ? orderings(view) : null, comparison(m, name, threads)].filter(Boolean);
+    const pickThreads = counts.length > 1 ? choice(counts.map((c) => [c, String(c)]), threads, (value) => {
+      state.threads = value;
+      const top = scrollY;
+      P08.render().then(() => scrollTo(0, top));
+    }, "Broj niti") : null;
+    if (pickThreads) pickThreads.className = "threads";
     root.replaceChildren(
       h("div", { class: "head" },
         h("div", { class: "first" }, h("h1", null, name),
           h("button", { class: "btn pick", type: "button", onclick: () => P08.toggleList() }, "Druga matrica"),
-          counts.length > 1 ? h("div", { class: "field" }, "Niti", choice(counts.map((c) => [c, String(c)]), threads, (value) => {
-            state.threads = value;
-            const top = scrollY;
-            P08.render().then(() => scrollTo(0, top));
-          }, "Broj niti")) : null),
+          pickThreads ? h("div", { class: "field" }, "Niti", pickThreads) : null),
         h("nav", { "aria-label": "Dijelovi prikaza matrice" }, sections.map((s) =>
           h("a", { href: `#${s.id}`, onclick: (event) => {
             event.preventDefault();  // the address names the matrix, not the section
             s.scrollIntoView({ behavior: "smooth" });
           } }, s.querySelector("h2").textContent)))),
-      h("p", { class: "note" }, complex === undefined ? "" : `${complex ? "Kompleksna Hermitska" : "Realna simetrična"} matrica, pozitivno definitna. `,
-        known.kind ? `${known.kind[0].toUpperCase()}${known.kind.slice(1)}. ` : "",
-        known.page ? h("a", { href: known.page, target: "_blank", rel: "noreferrer" }, "SuiteSparse") : ""),
-      measured || view ? facts(measured || {}, view) : "", problem || "", h("div", { class: "part" }, sections));
+      h("div", { class: "intro" },
+        h("div", null, lede(m, name, threads, complex, known),
+          known.page ? h("p", { class: "source note" }, "Izvor: ", h("a", { href: known.page, target: "_blank", rel: "noreferrer" },
+            "SuiteSparse Matrix Collection")) : null),
+        measured || view ? facts(measured || {}, view) : ""),
+      problem || "", h("div", { class: "part" }, sections));
   }
 
   P08.tabs.push({ id: "matrice", title: "Matrice", list: true, render: (root, m) => show(root, m, P08.state.matrix) });

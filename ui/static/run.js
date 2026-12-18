@@ -48,7 +48,7 @@
       P08.state.machine = mine.name;
       P08.state.threads = null;
       after.append(h("p", null, `Rezultati su sačuvani u results/${mine.name}. Otvori: `,
-        ran.flatMap((matrix, i) => [i ? ", " : "", h("a", { class: "mono", href: `#matrice/${encodeURIComponent(matrix.name)}` }, matrix.name)])));
+        ran.flatMap((matrix, i) => [i ? ", " : "", h("a", { href: `#matrice/${encodeURIComponent(matrix.name)}` }, matrix.name)])));
     } catch (error) {
       state.textContent = error.message;
     } finally {

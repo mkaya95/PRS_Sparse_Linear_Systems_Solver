@@ -29,10 +29,13 @@
   function comparedWithDirect() {
     const m = P08.data.machines.find((x) => x.iterative.length);
     if (!m) return "";
-    const solvers = [["ours-cholesky", "ssolve", "s1"], ["ours-cg", "ssolve CG, RCM + IC(0)", "s3"], ["eigen-cg", "Eigen CG, Jacobi", "s2"]];
+    // On one thread both of our IC(0) variants are IC(0) of the whole matrix; older measurements have only the block one.
+    const solvers = [[["ours-cholesky"], "ssolve", "s1"], [["ours-cg-ic0", "ours-cg-bj"], "ssolve CG, RCM + IC(0)", "s3"],
+      [["eigen-cg"], "Eigen CG, Jacobi", "s2"]];
     const all = [...m.entries, ...m.iterative].filter((e) => e.threads === 1 && e.total_s);
     const names = [...new Set(m.iterative.map((e) => e.matrix))];
-    const found = (name) => solvers.map(([solver, label, role]) => [all.find((e) => e.matrix === name && e.solver === solver), label, role])
+    const pick = (name, solver) => solver.map((s) => all.find((e) => e.matrix === name && e.solver === s)).find((e) => e);
+    const found = (name) => solvers.map(([solver, label, role]) => [pick(name, solver), label, role])
       .filter(([e]) => e);
     const state = (e) => (solved(e) ? "" : `, ${P08.data.statuses[e.status] || e.status}`);
     return h("section", null,
