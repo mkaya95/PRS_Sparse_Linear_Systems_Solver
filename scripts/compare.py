@@ -7,7 +7,11 @@
   Eigen, more threads    the libraries, MKL also with its parallel ordering. Eigen's own two have no parallel
                          version
   ours                   the same solver with 1, 2, 4, ... threads up to the physical cores
-  --cg                   also one conjugate gradient of each side
+
+With --cg it compares the iterative method of the earlier phases instead, into cg.csv: Eigen's ConjugateGradient
+with the Jacobi preconditioner and with its IncompleteCholesky, ours with the same Jacobi preconditioner, and ours
+with IC(0) after reverse Cuthill-McKee, the preconditioner that solves the most of these matrices, once whole and
+once as one block per thread. All of them go to a relative residual of 1e-10, with the same thread counts.
 
 How it measures:
   - Every combination runs in its own process, so a crash or a solver's memory cannot affect another.
@@ -25,6 +29,8 @@ How it measures:
 
 --full is the measurement for the report. It repeats small matrices more often, leaves out solvers that would take
 hours on the largest ones, and can be stopped: started again, it continues with the matrices that are missing.
+With --cg it leaves out the matrices with more than 20 million non-zeros, where a solve takes minutes and the
+whole comparison hours; --matrices measures them anyway.
 
 Every repeat is one row of the CSV, appended. scripts/comparison_table.py prints the table again at any time.
 
@@ -55,7 +61,11 @@ DIRECT_SOLVERS = ["eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-chol
 # its own processors. The build makes that library, and the benchmark gets it preloaded.
 EIGEN_BLAS = {"eigen-cholmod-eb": "eigen-cholmod", "eigen-cholmod-md-eb": "eigen-cholmod-md"}
 EIGEN_BLAS_LIBRARY = "libeigen_blas.so"
-CG_SOLVERS = ["eigen-cg", "ours-cg"]
+CG_SOLVERS = ["eigen-cg", "eigen-cg-ic", "ours-cg", "ours-cg-ic0", "ours-cg-bj"]
+# With --cg --full: repeats, and the time above which a solve is not repeated more than LONG_REPEATS times in all.
+CG_REPEATS = 4
+CG_LONG_RUN_S = 10
+CG_MAX_NNZ = 20_000_000
 ONE_THREAD_ONLY = {"eigen-simplicial", "eigen-ldlt"}
 MORE_THREADS_ONLY = {"eigen-pardiso-pnd"}  # with one thread it does what eigen-pardiso does
 MEMORY = ("glibc.malloc.hugetlb=1:glibc.malloc.trim_threshold=4000000000:"
@@ -154,9 +164,10 @@ class Runner:
         self.bind = not args.no_pin
         self.timeout = args.timeout
 
-    def run(self, *options, solver=None, threads=1):
-        """Runs bench_direct. Returns (stdout, None), or (what it printed so far, why it stopped)."""
-        command = [self.binary, *map(str, options), "--threads", str(threads)]
+    def run(self, *options, solver=None, threads=1, binary=None):
+        """Runs bench_direct, or another program of the build. Returns (stdout, None), or (what it printed so
+        far, why it stopped)."""
+        command = [binary or self.binary, *map(str, options), "--threads", str(threads)]
         if solver is not None:
             command += ["--solver", EIGEN_BLAS.get(solver, solver)]
         env = dict(os.environ)
@@ -188,9 +199,10 @@ def skip_reason(solver, peak_bytes, input_mb, available):
     return f"treba oko {need / 1e9:.1f} GB memorije, slobodno je {available / 1e9:.1f} GB"
 
 
-def default_solvers(cpu_model, with_cg):
-    solvers = DIRECT_SOLVERS + ([] if "Intel" in cpu_model else list(EIGEN_BLAS))
-    return solvers + (CG_SOLVERS if with_cg else [])
+def default_solvers(cpu_model, cg):
+    if cg:
+        return list(CG_SOLVERS)
+    return DIRECT_SOLVERS + ([] if "Intel" in cpu_model else list(EIGEN_BLAS))
 
 
 def full_repeats(flops):
@@ -218,18 +230,22 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", default=str(ROOT / "build" / "release"), help="folder holding bench_direct")
     parser.add_argument("--data-dir", default=str(ROOT / "data"), help="every .mtx and .txt file in it is a matrix")
-    parser.add_argument("--out", default=None, help="CSV to append to; default results/<machine>/poredjenje.csv")
+    parser.add_argument("--out", default=None,
+                        help="CSV to append to; default results/<machine>/poredjenje.csv, with --cg cg.csv")
     parser.add_argument("--quick", action="store_true", help="only the professor's matrices (suite.json)")
     parser.add_argument("--matrices", default=None,
                         help="comma-separated: names from the folder, file paths, or specs such as poisson3d:40")
     parser.add_argument("--full", action="store_true", help="the measurement for the report (see above)")
     parser.add_argument("--solvers", default=None, help=f"comma-separated, from {', '.join(known_solvers)}")
-    parser.add_argument("--cg", action="store_true", help="also run the conjugate gradient of both sides")
+    parser.add_argument("--cg", action="store_true", help="compare the conjugate gradients instead (see above)")
     parser.add_argument("--threads", default=None, help="comma-separated; default 1, 2, 4, ... physical cores")
     parser.add_argument("--repeat", type=int, default=8, help="repeats of every combination, over both passes")
     parser.add_argument("--timeout", type=float, default=3600, help="seconds one process may take")
     parser.add_argument("--machine", default=None, help="name of this machine; default from its processor")
     parser.add_argument("--where", action="store_true", help="only print the folder of this machine's results")
+    parser.add_argument("--stream", action="store_true",
+                        help="only measure the memory bandwidth with each thread count (apps/stream.cpp), into "
+                             "propusnost.csv in this machine's folder; CG is held against it")
     parser.add_argument("--no-pin", action="store_true", help="do not bind threads to cores")
     parser.add_argument("--allow-battery", action="store_true", help="measure even on battery")
     args = parser.parse_args()
@@ -247,6 +263,22 @@ def parse_arguments():
         if args.threads[0] < 1:
             parser.error("--threads must be positive")
     return args
+
+
+def measure_bandwidth(runner, threads, out):
+    """STREAM with each thread count, with the threads bound to cores as the solvers' are, into out, which it
+    replaces: the rates of one machine at one time."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
+    stream = os.path.join(os.path.dirname(runner.binary), "stream")
+    for count in threads:
+        text, problem = runner.run("--csv", out, threads=count, binary=stream)
+        if problem:
+            print(f"Propusnost memorije sa {count} niti: {problem}", file=sys.stderr)
+            return 1
+        print(text, flush=True)
+    print(f"Sačuvano u {out}")
+    return 0
 
 
 def choose_matrices(args):
@@ -280,7 +312,7 @@ def main():
               file=sys.stderr)
         return 3
     matrices = choose_matrices(args)
-    if not matrices and not args.where:
+    if not matrices and not (args.where or args.stream):
         print(f"U {args.data_dir} nema matrica (.mtx ili .txt). Preuzmite ih sa scripts/download_matrices.py",
               file=sys.stderr)
         return 1
@@ -304,10 +336,12 @@ def main():
         **{key: about[key] for key in ("compiler", "flags", "git_commit", "eigen_version", "mkl_version",
                                      "cholmod_version")},
     }
-    out = pathlib.Path(args.out or ROOT / "results" / machine["machine"] / "poredjenje.csv")
+    out = pathlib.Path(args.out or ROOT / "results" / machine["machine"] / ("cg.csv" if args.cg else "poredjenje.csv"))
     if args.where:
         print(out.parent)
         return 0
+    if args.stream:
+        return measure_bandwidth(runner, threads, out.parent / "propusnost.csv")
     args.solvers = args.solvers or default_solvers(about["cpu_model"], args.cg)
     for solver in [s for s in args.solvers if s in LIBRARIES and not about[LIBRARIES[s]]
                    or s in EIGEN_BLAS and not os.path.exists(runner.eigen_blas)]:
@@ -351,8 +385,12 @@ def main():
                 text, problem = runner.run("--matrix", spec, "--plan", 1)
                 status, plan = "failed", name_values(text)
             size = {"matrix": matrix, **{key: plan.get(key, "") for key in ("n", "nnz", "scalar")}}
+            if args.cg and args.full and not args.matrices and float(plan.get("nnz", 0)) > CG_MAX_NNZ:
+                print(f"{matrix}: preskačem, CG bi na njoj trajao satima (--matrices {matrix} ga ipak mjeri)\n")
+                continue
             flops = float(plan.get("flops", 0))
-            repeats = full_repeats(flops) if args.full else args.repeat
+            repeats = (CG_REPEATS if args.cg else full_repeats(flops)) if args.full else args.repeat
+            long_run = CG_LONG_RUN_S if args.cg else LONG_RUN_S
             peaks = {solver: plan.get("peak_bytes", 0) for solver in args.solvers}
             for solver in set(LIBRARIES).intersection(args.solvers) if not problem else ():
                 text, failed = runner.run("--matrix", spec, "--plan", 1, solver=solver, threads=max(threads))
@@ -377,7 +415,7 @@ def main():
                     # The first pass takes the odd one out.
                     share = [(total + PASSES - number) // PASSES for total in (repeats, LONG_REPEATS)]
                     text, reason = runner.run("--matrix", spec, "--repeat", share[0], "--warmup", 1, "--long-run",
-                                              LONG_RUN_S, "--long-repeat", share[1], solver=solver, threads=count)
+                                              long_run, "--long-repeat", share[1], solver=solver, threads=count)
                     # A process killed while printing leaves half a line, which has no last column.
                     done = [r for r in csv.DictReader(io.StringIO(text)) if r.get("fwd_error")]
                     for result in done:

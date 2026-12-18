@@ -82,19 +82,28 @@ CsrMatrix real_form(const LowerCsc<Scalar>& a) {
 
 }  // namespace
 
-template <class Scalar>
-DirectRun eigen_cg(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+namespace {
+
+// Eigen's CG on the whole matrix by rows, the one layout whose product Eigen runs on several threads.
+template <class Scalar, class Preconditioner>
+DirectRun eigen_cg_with(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
   using RowMajor = Eigen::SparseMatrix<Scalar, Eigen::RowMajor, int>;
   Eigen::setNbThreads(max_threads());
   DirectRun run;
   const double start = wall_seconds();
   const RowMajor matrix = to_eigen(a).template selfadjointView<Eigen::Lower>();
-  Eigen::ConjugateGradient<RowMajor, Eigen::Lower | Eigen::Upper, Eigen::DiagonalPreconditioner<Scalar>> solver;
+  Eigen::ConjugateGradient<RowMajor, Eigen::Lower | Eigen::Upper, Preconditioner> solver;
   solver.setTolerance(kTolerance);
   solver.setMaxIterations(2 * static_cast<Eigen::Index>(a.n));
   solver.compute(matrix);
   const double ready = wall_seconds();
+  if (solver.preconditioner().info() != Eigen::Success) {
+    run.analyze_s = ready - start;
+    run.status = "failed";
+    run.reason = "the preconditioner could not be computed";
+    return run;
+  }
   Eigen::Map<Vector>(x, a.n) = solver.solve(Eigen::Map<const Vector>(b, a.n));
   run.solve_s = wall_seconds() - ready;
   run.analyze_s = ready - start;
@@ -106,8 +115,23 @@ DirectRun eigen_cg(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   return run;
 }
 
+}  // namespace
+
 template <class Scalar>
-DirectRun our_cg(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+DirectRun eigen_cg(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return eigen_cg_with<Scalar, Eigen::DiagonalPreconditioner<Scalar>>(a, b, x);
+}
+
+// Eigen's incomplete Cholesky keeps as many entries per column of L as A has (Lin and Moré), after AMD, and
+// raises a diagonal shift until the factor exists. It is computed and applied on one thread.
+template <class Scalar>
+DirectRun eigen_cg_ic(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return eigen_cg_with<Scalar, Eigen::IncompleteCholesky<Scalar, Eigen::Lower, Eigen::AMDOrdering<int>>>(a, b, x);
+}
+
+// One of our CG variants from registry.hpp on the real form of A.
+template <class Scalar>
+DirectRun our_variant(const char* variant, const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   DirectRun run;
   const double start = wall_seconds();
   const CsrMatrix matrix = real_form(a);
@@ -115,8 +139,8 @@ DirectRun our_cg(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   SolveOptions options;
   options.tol = kTolerance;
   options.max_iterations = 2 * static_cast<std::int64_t>(a.n);
-  const SolveResult result = find_solver("ours-bj-rcm-ic0")
-                                 .run(matrix, reinterpret_cast<const double*>(b), reinterpret_cast<double*>(x), options);
+  const SolveResult result =
+      find_solver(variant).run(matrix, reinterpret_cast<const double*>(b), reinterpret_cast<double*>(x), options);
   run.analyze_s = converted + result.setup_seconds;
   run.solve_s = result.solve_seconds;
   run.iterations = result.spmv_count;
@@ -130,9 +154,34 @@ DirectRun our_cg(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
   return run;
 }
 
+// With one thread our CG is the sequential code, with no OpenMP in it, and with more the OpenMP code, as the
+// comparison has Eigen and ours each without threads and with them. On a small matrix the OpenMP code on one
+// thread still pays for its parallel regions, which the sequential one does not.
+template <class Scalar>
+DirectRun our_cg(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return our_variant(max_threads() > 1 ? "ours-omp-jacobi" : "ours-jacobi", a, b, x);
+}
+
+template <class Scalar>
+DirectRun our_cg_ic0(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return our_variant(max_threads() > 1 ? "ours-omp-rcm-ic0" : "ours-rcm-ic0", a, b, x);
+}
+
+// One block per thread, so with one thread it is IC(0) of the whole matrix.
+template <class Scalar>
+DirectRun our_cg_bj(const LowerCsc<Scalar>& a, const Scalar* b, Scalar* x) {
+  return our_variant(max_threads() > 1 ? "ours-bj-rcm-ic0" : "ours-rcm-ic0", a, b, x);
+}
+
 template DirectRun eigen_cg(const LowerCsc<double>&, const double*, double*);
 template DirectRun eigen_cg(const LowerCsc<Complex>&, const Complex*, Complex*);
+template DirectRun eigen_cg_ic(const LowerCsc<double>&, const double*, double*);
+template DirectRun eigen_cg_ic(const LowerCsc<Complex>&, const Complex*, Complex*);
 template DirectRun our_cg(const LowerCsc<double>&, const double*, double*);
 template DirectRun our_cg(const LowerCsc<Complex>&, const Complex*, Complex*);
+template DirectRun our_cg_ic0(const LowerCsc<double>&, const double*, double*);
+template DirectRun our_cg_ic0(const LowerCsc<Complex>&, const Complex*, Complex*);
+template DirectRun our_cg_bj(const LowerCsc<double>&, const double*, double*);
+template DirectRun our_cg_bj(const LowerCsc<Complex>&, const Complex*, Complex*);
 
 }  // namespace ssolve_bench

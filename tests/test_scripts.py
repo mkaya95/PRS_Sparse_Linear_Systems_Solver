@@ -1321,7 +1321,8 @@ class CompareParts(unittest.TestCase):
 
     def test_eigens_blas_is_used_where_mkl_may_be_slow(self):
         self.assertEqual(compare.default_solvers("13th Gen Intel(R) Core(TM) i5-1335U", False), compare.DIRECT_SOLVERS)
-        self.assertLess(set(compare.EIGEN_BLAS), set(compare.default_solvers("AMD Ryzen 7 PRO 6850U", True)))
+        self.assertLess(set(compare.EIGEN_BLAS), set(compare.default_solvers("AMD Ryzen 7 PRO 6850U", False)))
+        self.assertEqual(compare.default_solvers("AMD Ryzen 7 PRO 6850U", True), compare.CG_SOLVERS)
         self.assertLessEqual(set(compare.EIGEN_BLAS), set(comparison_table.EIGEN_DIRECT))
 
     def test_a_solver_that_does_not_fit_says_how_much_it_needs(self):
@@ -1345,13 +1346,13 @@ class Compare(unittest.TestCase):
             capture_output=True, text=True, encoding="utf-8")
 
     def test_every_combination_becomes_rows(self):
-        done = self.compare("--matrices", "poisson2d:20", "--threads", "1,2", "--cg")
+        done = self.compare("--matrices", "poisson2d:20", "--threads", "1,2")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         rows = comparison_table.load(self.out)
         self.assertEqual(set(rows[0]), set(comparison_table.COLUMNS))
         combinations = {(row["solver"], row["threads"]) for row in rows}
-        self.assertLessEqual({("eigen-simplicial", "1"), ("ours-cholesky", "1"), ("ours-cholesky", "2"),
-                              ("eigen-cg", "2"), ("ours-cg", "2")}, combinations)
+        self.assertLessEqual({("eigen-simplicial", "1"), ("ours-cholesky", "1"), ("ours-cholesky", "2")},
+                             combinations)
         self.assertNotIn(("eigen-simplicial", "2"), combinations)
         self.assertEqual({row["status"] for row in rows}, {"ok"})
         ours = [row for row in rows if (row["solver"], row["threads"]) == ("ours-cholesky", "2")]
@@ -1364,6 +1365,38 @@ class Compare(unittest.TestCase):
         table = subprocess.run([sys.executable, str(ROOT / "scripts" / "comparison_table.py"), str(self.out)],
                                capture_output=True, text=True, encoding="utf-8")
         self.assertIn("400 redova", table.stdout)
+
+    def test_the_conjugate_gradients_are_compared_on_their_own(self):
+        done = self.compare("--matrices", "poisson2d:20,mala.txt", "--threads", "1,2", "--cg")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)  # mala.txt is not there
+        rows = [row for row in comparison_table.load(self.out) if row["matrix"] == "poisson2d:20"]
+        self.assertEqual({(row["solver"], row["threads"]) for row in rows},
+                         {(solver, threads) for solver in compare.CG_SOLVERS for threads in ("1", "2")})
+        self.assertEqual({row["status"] for row in rows}, {"ok"})
+        self.assertTrue(all(int(row["iterations"]) > 0 and float(row["rel_residual"]) <= 1e-10 for row in rows))
+        iterations = {row["solver"]: int(row["iterations"]) for row in rows if row["threads"] == "1"}
+        # The same method in both codes takes about the same number of iterations.
+        self.assertLess(abs(iterations["ours-cg"] - iterations["eigen-cg"]), 0.05 * iterations["eigen-cg"] + 2)
+        self.assertIn("x Eigen CG, Jacobi, niti", done.stdout)
+
+    def test_the_memory_bandwidth_is_measured_with_each_thread_count(self):
+        out = self.folder / "propusnost.csv"
+        out.write_text("old\n")
+        done = self.compare("--stream", "--threads", "1,2", "--out", str(self.folder / "cg.csv"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        with open(out, encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual({(row["kernel"], row["threads"]) for row in rows},
+                         {(kernel, threads) for kernel in ("read", "copy", "scale", "add", "triad") for threads in "12"})
+        self.assertTrue(all(float(row["best_gb_per_s"]) > 0 for row in rows))
+
+    def test_the_full_cg_measurement_has_its_own_repeats(self):
+        (self.folder / "mala.txt").write_text("1 1 2\n1 2 1\n2 1 1\n2 2 2\n")
+        done = self.compare("--cg", "--full", "--threads", "1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        rows = comparison_table.load(self.out)
+        self.assertEqual({row["solver"] for row in rows}, set(compare.CG_SOLVERS))
+        self.assertEqual(len([row for row in rows if row["solver"] == "ours-cg"]), compare.CG_REPEATS)
 
     def test_files_in_the_folder_are_found_and_an_indefinite_one_is_reported(self):
         (self.folder / "mala_complex.txt").write_text("1 1 2 0\n1 2 0 1\n2 1 0 -1\n2 2 2 0\n")

@@ -31,12 +31,18 @@ SOLVER_LABELS = {
     "eigen-pardiso-md": "Eigen Pardiso, min. st.",
     "eigen-pardiso-pnd": "Eigen Pardiso, par. ND",
     "ours-cholesky": "naš Cholesky",
-    "eigen-cg": "Eigen CG",
-    "ours-cg": "naš CG",
+    "eigen-cg": "Eigen CG, Jacobi",
+    "eigen-cg-ic": "Eigen CG, IC",
+    "ours-cg": "naš CG, Jacobi",
+    "ours-cg-ic0": "naš CG, IC(0)",
+    "ours-cg-bj": "naš CG, blok IC(0)",
 }
 # Eigen's direct solvers. Our solver is compared with whichever of them is the fastest on each matrix.
 EIGEN_DIRECT = ("eigen-simplicial", "eigen-ldlt", "eigen-cholmod", "eigen-cholmod-md", "eigen-cholmod-eb",
                 "eigen-cholmod-md-eb", "eigen-pardiso", "eigen-pardiso-md", "eigen-pardiso-pnd")
+# Our CG with the Jacobi preconditioner is compared with Eigen's with the same one, the IC(0) ones with the
+# faster of Eigen's two.
+EIGEN_CG = ("eigen-cg", "eigen-cg-ic")
 STATUS_LABELS = {
     "ok": "",
     "not_positive_definite": "nije pozitivno definitna",
@@ -93,10 +99,10 @@ def find(entries, matrix, solver, threads):
     return None
 
 
-def best_eigen(entries, matrix, threads):
-    """The fastest of Eigen's direct solvers on the matrix with at most that many threads, or None. At most,
-    because a parallel run that is slower than the sequential one is nobody's best."""
-    done = [entry for entry in entries if entry["matrix"] == matrix and entry["solver"] in EIGEN_DIRECT
+def best_eigen(entries, matrix, threads, solvers=EIGEN_DIRECT):
+    """The fastest of Eigen's direct solvers (or of `solvers`) on the matrix with at most that many threads, or
+    None. At most, because a parallel run that is slower than the sequential one is nobody's best."""
+    done = [entry for entry in entries if entry["matrix"] == matrix and entry["solver"] in solvers
             and entry["threads"] <= threads and entry["status"] == "ok"]
     return min(done, key=lambda entry: entry["total_s"], default=None)
 
@@ -136,18 +142,21 @@ def format_table(entries):
                 continue
             spread = f"{format_time(entry['min_s'])} - {format_time(entry['max_s'])}"
             notes = []
-            if entry["solver"] == "ours-cholesky":
-                best = best_eigen(own, matrix, entry["threads"])
+            if entry["solver"] in ("ours-cholesky", "ours-cg", "ours-cg-ic0", "ours-cg-bj"):
+                rivals = {"ours-cholesky": EIGEN_DIRECT, "ours-cg": ("eigen-cg",)}.get(entry["solver"], EIGEN_CG)
+                best = best_eigen(own, matrix, entry["threads"], rivals)
                 if best is not None and entry["status"] == "ok":
                     notes.append(f"{ratio(entry, best):.2f}x {SOLVER_LABELS[best['solver']]}, niti {best['threads']}")
+            if entry["iterations"]:
+                notes.append(f"{entry['iterations']} iteracija")
             if entry["unstable"]:
                 notes.append("nestabilno")
             if status:
                 notes.append(status)
             lines.append(start + " ".join(f"{format_time(entry[key]):>10}" for key in TIMES) +
                          f"  {spread:<23} {entry['rel_residual']:>8.1e}  {', '.join(notes)}".rstrip())
-    lines += ["", "Vremena su medijan ponavljanja. Odnos: koliko puta je naš solver brži od najbržeg Eigenovog na toj "
-                  "matrici sa najviše toliko niti (ispod 1 je sporiji)."]
+    lines += ["", "Vremena su medijan ponavljanja. Odnos: koliko puta je naš solver brži od najbržeg Eigenovog iste "
+                  "vrste (direktnog ili CG-a) na toj matrici sa najviše toliko niti (ispod 1 je sporiji)."]
     return "\n".join(lines).lstrip("\n")
 
 

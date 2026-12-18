@@ -10,6 +10,9 @@
 #   ./run.sh bench            poređenje na svim matricama iz foldera data/
 #   ./run.sh mjerenje         cijelo mjerenje za izvještaj: sve matrice iz foldera data/ i dva grafa koja sam napravi.
 #                             Traje satima. Može se prekinuti, a kad se ponovo pokrene nastavlja gdje je stalo
+#   ./run.sh cg               isto za iterativni solver (CG) iz ranijih faza: Eigenov sa Jacobi i sa IC
+#                             prekondicionerom, naš sa istim Jacobijem, sa IC(0) i sa blok IC(0), na matricama do 20
+#                             miliona nenula, i propusnost memorije. Oko 3 sata, i isto nastavlja gdje je stalo
 #   ./run.sh provjera [IME [NITI]]   isto poređenje u jednom kratkom programu (apps/check_against_eigen.cpp), bez
 #                             ostatka našeg koda za mjerenje. Bez imena ide kroz profesorove matrice
 #   ./run.sh rezultati        ponovo ispisuje sačuvane tabele
@@ -164,6 +167,18 @@ measure() {
   echo "Sve je u folderu $folder"
 }
 
+measure_cg() {
+  build_release
+  python3 scripts/make_graphs.py "$data"
+  local folder
+  folder=$(python3 scripts/compare.py --build "$build/release" --data-dir "$data" --cg --where "$@")
+  # 1 znači da CG nije konvergirao na nekoj matrici. To je i rezultat.
+  python3 scripts/compare.py --build "$build/release" --data-dir "$data" --cg --full "$@" || [ $? = 1 ]
+  # Propusnost memorije sa svakim brojem niti: CG je njom ograničen, pa izvještaj mjeri koliko je iskoristi.
+  python3 scripts/compare.py --build "$build/release" --data-dir "$data" --stream "$@"
+  echo "Sve je u folderu $folder (cg.csv i propusnost.csv)"
+}
+
 # check [IME [NITI]]
 check() {
   local name="${1:-}" threads="${2:-1}" file
@@ -208,6 +223,7 @@ case "$command" in
   test) run_tests ;;
   bench) bench "$@" ;;
   mjerenje) measure "$@" ;;
+  cg) measure_cg "$@" ;;
   provjera) check "$@" ;;
   prikaz) views "$@" ;;
   rezultati) results ;;
