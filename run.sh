@@ -10,16 +10,16 @@
 #   ./run.sh bench            poređenje na svim matricama iz foldera data/
 #   ./run.sh mjerenje         cijelo mjerenje za izvještaj: sve matrice iz foldera data/ i dva grafa koja sam napravi.
 #                             Traje satima. Može se prekinuti, a kad se ponovo pokrene nastavlja gdje je stalo
-#   ./run.sh cg               isto za iterativni solver (CG) iz ranijih faza: Eigenov sa Jacobi i sa IC
-#                             prekondicionerom, naš sa istim Jacobijem, sa IC(0) i sa blok IC(0), na matricama do 20
-#                             miliona nenula, i propusnost memorije. Oko 3 sata, i isto nastavlja gdje je stalo
+#   ./run.sh cg               CG: Eigenov sa Jacobi i sa IC prekondicionerom, naš sa istim Jacobijem, sa IC(0) i sa
+#                             blok IC(0), na 1, 2, 4 i 8 niti, na matricama do 20 miliona nenula, i propusnost memorije
+#                             (STREAM). Oko 3 sata, i isto nastavlja gdje je stalo
 #   ./run.sh rast             CG i direktni solver na sve većim 3D mrežama (poisson3d, od 64 hiljade do 8 miliona
 #                             nepoznatih), sa svim jezgrama: gdje CG postaje brži i gdje direktnom ponestane memorije.
 #                             Oko pola sata na laptopu sa 8 jezgara, i isto nastavlja gdje je stalo
 #   ./run.sh rast --sve       isto, i mreže od 3,4 i 15,6 miliona nepoznatih. Oko sat i po, a treba 48 GB memorije
 #   ./run.sh provjera [IME [NITI]]   isto poređenje u jednom kratkom programu (apps/check_against_eigen.cpp), bez
 #                             ostatka našeg koda za mjerenje. Bez imena ide kroz profesorove matrice
-#   ./run.sh rezultati        ponovo ispisuje sačuvane tabele
+#   ./run.sh rezultati        ponovo ispisuje sačuvane tabele: direktni solveri, CG i rast
 #   ./run.sh prikaz           slike matrica i snimak rada niti za stranicu (bench ih ne pravi)
 #   ./run.sh ui               prikaz rezultata u browseru
 #   ./run.sh grijanje         stan koji naš solver grije uživo, u browseru
@@ -234,7 +234,7 @@ views() {
 
 results() {
   local found=0
-  for file in results/*/poredjenje.csv; do
+  for file in results/*/poredjenje.csv results/*/cg.csv results/*/rast.csv; do
     [ -e "$file" ] || continue
     found=1
     echo "=== $file"

@@ -1,6 +1,6 @@
 # CG solver: komande i mjerenja
 
-Ovdje su komande za iterativni solver iz ranijih faza. Glavno poređenje sa Eigenom koristi direktni solver i opisano je u [README-u](../README.md). Kako CG radi: [kako-radi.md](kako-radi.md#iterativni-solver-cg).
+Ovdje su komande za pojedinačne CG metode: formate, prekondicionere i VTune profile. Poređenje sa Eigenovim CG-om na 1–8 niti (`./run.sh cg`) i rezultati su u [README-u](../README.md#cg-rezultati). Kako CG radi: [kako-radi.md](kako-radi.md#iterativni-solver-cg).
 
 ## Build
 

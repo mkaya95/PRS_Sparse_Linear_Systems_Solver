@@ -2,7 +2,9 @@
 
 results/<machine>/poredjenje.csv    the comparison with Eigen, read through scripts/comparison_table.py, so the
                                     page and the table in the terminal cannot disagree
-results/<machine>/cg.csv            conjugate gradients on the same matrices, which is why we have a direct solver
+results/<machine>/cg.csv            conjugate gradients on the same matrices, Eigen's and ours, 1 to 8 threads
+results/<machine>/propusnost.csv    the memory bandwidth of the machine (STREAM), which bounds the conjugate gradients
+results/<machine>/rast.csv          CG and the direct solver on ever larger 3D meshes (./run.sh rast)
 results/<machine>/prikaz/NAME.json  what cholesky_view found inside a matrix (scripts/make_views.py)
 The CG measurements of the earlier phases come from their own CSV files, see cg_history().
 """
@@ -20,6 +22,8 @@ import comparison_table  # noqa: E402
 
 COMPARISON = "poredjenje.csv"
 ITERATIVE = "cg.csv"
+BANDWIDTH = "propusnost.csv"
+GROWTH = "rast.csv"
 VIEWS = "prikaz"
 
 # What each SuiteSparse matrix models.
@@ -97,6 +101,17 @@ def thumbnail(path, side=20):
     return "".join(out)
 
 
+def bandwidth(path):
+    """{kernel: {threads: GB/s}} of a STREAM file, the best of its repeats."""
+    out = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            kinds = out.setdefault(row["kernel"], {})
+            threads = int(row["threads"])
+            kinds[threads] = max(kinds.get(threads, 0.0), float(row["best_gb_per_s"]))
+    return out
+
+
 def views_in(folder):
     return sorted(path.stem for path in (folder / VIEWS).glob("*.json"))
 
@@ -110,12 +125,19 @@ def machines(results_dir=None):
         if not path.exists() and not views:
             continue
         machine = {"name": folder.name, "views": views, "entries": [], "matrices": [], "about": None, "iterative": [],
+                   "iterative_matrices": [], "iterative_about": None, "bandwidth": {}, "growth": [], "growth_matrices": [],
                    "thumbs": {name: thumbnail(folder / VIEWS / f"{name}.json") for name in views}}
         if path.exists():
             try:
                 machine.update(comparison(path))
                 if (folder / ITERATIVE).exists():
-                    machine["iterative"] = comparison(folder / ITERATIVE)["entries"]
+                    found = comparison(folder / ITERATIVE)
+                    machine.update(iterative=found["entries"], iterative_matrices=found["matrices"], iterative_about=found["about"])
+                if (folder / BANDWIDTH).exists():
+                    machine["bandwidth"] = bandwidth(folder / BANDWIDTH)
+                if (folder / GROWTH).exists():
+                    found = comparison(folder / GROWTH)
+                    machine.update(growth=found["entries"], growth_matrices=found["matrices"])
             except (ValueError, KeyError, OSError) as error:
                 machine["error"] = str(error)
         out.append(machine)

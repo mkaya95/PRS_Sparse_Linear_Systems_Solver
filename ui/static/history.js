@@ -1,5 +1,5 @@
 "use strict";
-// The end of Metoda: the conjugate gradient solver of the earlier phases, and why the comparison moved on from it.
+// The end of CG: conjugate gradients against our direct solver, and the speed-up of the earlier phases.
 
 (() => {
   // Our plain method, our best parallel preconditioner, and Eigen's own. The two machines name Eigen's differently.
@@ -26,8 +26,8 @@
   }
 
   // The time of both conjugate gradients and of our direct solver, one thread each, on the same matrices.
-  function comparedWithDirect() {
-    const m = P08.data.machines.find((x) => x.iterative.length);
+  function comparedWithDirect(here) {
+    const m = here && here.iterative.length ? here : P08.data.machines.find((x) => x.iterative.length);
     if (!m) return "";
     // On one thread both of our IC(0) variants are IC(0) of the whole matrix; older measurements have only the block one.
     const solvers = [[["ours-cholesky"], "ssolve", "s1"], [["ours-cg-ic0", "ours-cg-bj"], "ssolve CG, RCM + IC(0)", "s3"],
@@ -39,9 +39,10 @@
       .filter(([e]) => e);
     const state = (e) => (solved(e) ? "" : `, ${P08.data.statuses[e.status] || e.status}`);
     return h("section", null,
-      h("h2", null, "Zašto direktni solver"),
+      h("h2", null, "CG i direktni solver"),
       h("p", null, "Vrijeme do rješenja na jednoj niti, do reziduala 10⁻¹⁰. CG-u treba sve više iteracija što je matrica lošije uslovljena, a direktni solver "
-        + "uvijek uradi isti broj operacija."),
+        + "uvijek uradi isti broj operacija, pa je na profesorovim matricama desetine do stotine puta brži. CG pobjeđuje gdje faktor naraste mnogo više od "
+        + "matrice: na generisanim grafovima i na velikim 3D problemima."),
       h("div", null,
         legend([...solvers.map(([, label, role]) => [label, `var(--${role})`, "dot"]), ["nije konvergiralo", "var(--surface)", "dot open"]]),
         logDots(names.map((name) => [name, found(name).map(([e, label, role]) => ({ value: e.total_s, colour: `var(--${role})`,
@@ -51,8 +52,8 @@
         [name, label, format.time(e.total_s), e.iterations ? format.number(e.iterations) : "", format.power(e.rel_residual), P08.data.statuses[e.status] || "riješeno"]))));
   }
 
-  P08.iterative = (root) => root.append(comparedWithDirect(),
-    h("section", null, h("h2", null, "Ubrzanje konjugovanih gradijenata"),
+  P08.iterative = (root, m) => root.append(comparedWithDirect(m),
+    h("section", null, h("h2", null, "Ranije faze: ubrzanje iteracije na thermal2"),
       h("p", null, "Ubrzanje jedne iteracije na thermal2, u odnosu na istu metodu bez niti. CG skoro sve vrijeme čita matricu iz memorije, pa ubrzanje "
         + "stane kad se potroši propusnost memorije."),
       h("div", { class: "pair" }, P08.data.cg.map(card))));

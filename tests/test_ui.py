@@ -80,6 +80,17 @@ class Data(InFolder):
         self.assertEqual([(e["solver"], e["status"], e["total_s"]) for e in machine["iterative"]],
                          [("ours-cg", "not_converged", 9.0)])
 
+    def test_the_bandwidth_and_the_growth_come_with_the_machine(self):
+        self.write_comparison("stroj", [("ours-cholesky", 1, 2.0, "ok")])
+        (self.folder / "stroj" / "propusnost.csv").write_text(
+            "threads,kernel,best_gb_per_s\n1,read,20.5\n1,read,27.0\n8,read,45.0\n8,copy,30.0\n", encoding="utf-8")
+        self.write_comparison("drugi", [("ours-cg", 8, 3.0, "ok")])
+        (self.folder / "drugi" / "poredjenje.csv").rename(self.folder / "stroj" / "rast.csv")
+        machine, = data.machines(self.folder)
+        self.assertEqual(machine["bandwidth"], {"read": {1: 27.0, 8: 45.0}, "copy": {8: 30.0}})
+        self.assertEqual([(e["solver"], e["threads"]) for e in machine["growth"]], [("ours-cg", 8)])
+        self.assertEqual(machine["iterative"], [])
+
     def test_a_broken_file_says_so_and_does_not_hide_the_others(self):
         self.write_comparison("a", [("ours-cholesky", 1, 2.0, "ok")])
         self.write_comparison("b", [])

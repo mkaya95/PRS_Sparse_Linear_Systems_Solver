@@ -200,7 +200,6 @@
             + "povežu, a svaka nova veza je nenula više u faktoru L. Nested dissection uz to ostavlja polovine koje ništa ne dijele, pa ih različite niti rade istovremeno."),
           small));
       smallMesh(small);
-      P08.iterative(root);
     },
   });
 })();
