@@ -172,7 +172,7 @@
     const find = (name, solver) => fastest(m.growth.filter((e) => e.matrix === name && e.solver === solver && done(e)));
     const why = (name, solver) => {
       const e = m.growth.find((x) => x.matrix === name && x.solver === solver && !done(x));
-      return e ? P08.data.statuses[e.status] || e.status : "";
+      return e ? (P08.data.statuses[e.status] || e.status) + (e.reason ? `: ${e.reason}` : "") : "";
     };
     const label = (x) => (/:\d+$/.test(x.name) ? `${x.name.split(":").pop()}³` : matrixName(x.name));
     return h("section", null, h("h2", null, "CG i direktni solver na sve većim 3D mrežama"),
@@ -183,11 +183,12 @@
         .map(([e, name, role]) => ({ value: e.total_s, colour: `var(--${role})`, ours: e.solver === "ours-cholesky",
           text: format.time(e.total_s) + (e.peak_mb ? `, ${format.bytes(e.peak_mb * 2 ** 20)}` : ""), label: name }))]),
       { tick: (t) => (t < 0 ? `${10 ** (t + 3)} ms` : `${10 ** t} s`) }),
-      table([["Mreža"], ["Nepoznatih", 1], ...solvers.map(([, name]) => [name, 1])], sizes.map((x) => [matrixName(x.name), format.number(x.n),
+      table([["Mreža"], ["Nepoznatih", 1], ...solvers.map(([, name]) => [name, 1])], sizes.map((x) => [label(x), format.number(x.n),
         ...solvers.map(([solver]) => {
           const e = find(x.name, solver);
-          return e ? format.time(e.total_s) + (e.iterations ? `, ${format.number(e.iterations)} it.` : "") : why(x.name, solver);
-        })]), "Sva vremena i razlozi"));
+          return e ? format.time(e.total_s) + (e.unstable ? "*" : "") + (e.iterations ? `, ${format.number(e.iterations)} it.` : "")
+            + (e.peak_mb ? `, ${format.bytes(e.peak_mb * 2 ** 20)}` : "") : why(x.name, solver);
+        })]), "Sva vremena, memorija i razlozi; zvjezdica je nestabilno mjerenje"));
   }
 
   P08.tabs.push({

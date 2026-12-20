@@ -124,7 +124,24 @@ CG treba samo matricu i nekoliko vektora, ali broj iteracija raste sa uslovljeno
 - **Generisani grafovi** (`slucajni_graf`, `mreza_cvorista`) nemaju male separatore, pa faktor ima 66 do 124 puta više nenula od matrice, a dobro su uslovljeni. Tu je CG 53 do 95 puta brži od direktnog solvera.
 - **Najveća 3D matrica, `Emilia_923`.** Faktor ima 1,65 milijardi nenula: najbrži direktni solver treba 18 GB memorije i 139 s sa 4 niti, a na laptopu sa 16 GB nijedan direktni solver nije mogao ni početi. Naš CG sa Jacobijem ju je na tom laptopu, na jednoj niti, riješio za 115 s sa oko pola gigabajta.
 
-Za 3D mreže je poznato kako rastu (George 1973; Lipton, Rose i Tarjan 1979): kad se mreža udvostruči u svakom smjeru, broj nepoznatih raste 8 puta, posao direktnog solvera 64 puta, a CG-a 16 puta. Za dovoljno velike 3D probleme CG zato mora pobijediti. `./run.sh rast` to mjeri na jednom računaru: CG i naš direktni solver, sa svim jezgrama, na 3D mrežama od 40³ do 200³ tačaka (od 64 hiljade do 8 miliona nepoznatih), za oko pola sata. Rezultat ide u `results/<mašina>/rast.csv`, a stranica ga prikazuje u dijelu CG.
+Za 3D mreže je poznato kako rastu (George 1973; Lipton, Rose i Tarjan 1979): kad se mreža udvostruči u svakom smjeru, broj nepoznatih raste 8 puta, posao direktnog solvera 64 puta, a CG-a 16 puta. Za dovoljno velike 3D probleme CG zato mora pobijediti. `./run.sh rast` je to izmjerio na Ryzenu, sa svim jezgrama (`results/Ryzen-7-PRO-6850U/rast.csv`): Poissonova jednačina na kocki sa N³ tačaka, generisana u memoriji.
+
+| Mreža | Nepoznatih | Direktni | Memorija direktnog | Najbrži CG | Memorija CG-a | Direktni : CG |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 40³ | 64.000 | 253 ms | 0,7 GB | 23,8 ms (blok IC(0)) | 0,1 GB | **10,6×** |
+| 60³ | 216.000 | 1,64 s | 2,5 GB | 141 ms (Jacobi) | 0,1 GB | **11,6×** |
+| 80³ | 512.000 | 8,41 s* | 5,7 GB | 456 ms (Jacobi) | 0,2 GB | **18,4×** |
+| 100³ | 1.000.000 | 34,3 s | 14,0 GB | 1,18 s (blok IC(0)) | 0,7 GB | **29,1×** |
+| 120³ | 1.728.000 | 109 s* | 26,5 GB | 2,40 s (blok IC(0)) | 1,2 GB | **45,5×** |
+| 200³ | 8.000.000 | ne staje | oko 233 GB | 17,6 s (blok IC(0)) | 5,4 GB | – |
+
+Memorija je vršna memorija procesa, a „ne staje” znači da bi direktni solver trebao više memorije nego što laptop ima. Zvjezdica znači da su se dva prolaza razlikovala više od 10% (80³: 8,41 s i 10,5 s; 120³: 109 s i 131 s); u tabeli je brži prolaz.
+
+- **CG je brži na svim mrežama**, već od 40³, i prednost raste sa veličinom: od 10,6× do 45,5×.
+- **Rast prati teoriju**: vrijeme direktnog solvera raste otprilike kao n<sup>2,0</sup>, a CG-a kao n<sup>1,3</sup>, blizu onoga što teorija kaže za posao (n<sup>2</sup> i n<sup>4/3</sup>).
+- **Na 200³** (8.000.000 nepoznatih) direktni solver bi trebao oko 233 GB, pa nije mogao ni početi, a CG je sistem riješio za 17,6 s sa 5,4 GB.
+- Sa istim Jacobi prekondicionerom je naš CG na ovim mrežama od 60³ naviše 1,56× do 2,19× brži od Eigenovog.
+
 
 ## Direktni solver: rezultati
 
