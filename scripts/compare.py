@@ -232,7 +232,7 @@ def parse_arguments():
     parser.add_argument("--data-dir", default=str(ROOT / "data"), help="every .mtx and .txt file in it is a matrix")
     parser.add_argument("--out", default=None,
                         help="CSV to append to; default results/<machine>/poredjenje.csv, with --cg cg.csv")
-    parser.add_argument("--quick", action="store_true", help="only the professor's matrices (suite.json)")
+    parser.add_argument("--quick", action="store_true", help="only the matrices of the assignment, pegase_* (suite.json)")
     parser.add_argument("--matrices", default=None,
                         help="comma-separated: names from the folder, file paths, or specs such as poisson3d:40")
     parser.add_argument("--full", action="store_true", help="the measurement for the report (see above)")

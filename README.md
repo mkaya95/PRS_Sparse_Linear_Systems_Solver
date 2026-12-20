@@ -1,12 +1,178 @@
 # Paralelni solver rijetkih linearnih sistema: CG, Cholesky i Eigen
 
-Projekat P08, Tim 1: Tarik Fetahović, Hamza Husović, Tarik Lolić, Muhammed Sait Kaya.
+Projekat P08 iz predmeta Paralelni računarski sistemi, Tim 1: Tarik Fetahović, Hamza Husović, Tarik Lolić i Muhammed Sait Kaya.
 
-Rješavamo `A·x = b`, gdje je `A` velika, rijetka, simetrična (ili Hermitska) i pozitivno definitna matrica. Glavni solver je metoda konjugovanih gradijenata (CG), sekvencijalna i paralelna (OpenMP), sa pet prekondicionera. Kad su profesorove matrice pokazale da su za CG previše loše uslovljene, dodali smo i direktni solver, rijetku Cholesky faktorizaciju. Oba su napisana od početka, bez vanjskih biblioteka, za realne i kompleksne brojeve. CG poredimo sa Eigenovim `ConjugateGradient`, sa istim i sa Eigenovim najboljim prekondicionerom, a Cholesky sa svim direktnim solverima koje Eigen nudi.
+Projekat rješava sisteme `A·x = b` u kojima je `A` velika, rijetka, simetrična (ili Hermitska) i pozitivno definitna matrica. Takvi sistemi nastaju u simulacijama provođenja toplote, čvrstoće konstrukcija, elektroenergetskih mreža i električnih kola. Glavni solver je metoda konjugovanih gradijenata (CG), sekvencijalna i paralelizovana OpenMP-om, sa više prekondicionera. Za loše uslovljene matrice, na kojima CG treba previše iteracija, napisan je i direktni solver, rijetka Cholesky faktorizacija za realne i kompleksne brojeve. Oba solvera su napisana bez vanjskih biblioteka i poređena sa odgovarajućim solverima biblioteke Eigen: CG sa Eigenovim `ConjugateGradient`, a Cholesky sa svim direktnim solverima koje Eigen nudi, uključujući CHOLMOD i Intel MKL PARDISO.
 
-Cijeli projekat, od zadatka do zaključaka, opisuje [završni izvještaj](docs/Zavrsni_izvjestaj_P08.pdf): profilisanje u VTune-u, zašto je CG ograničen memorijom, gdje smo brži od Eigena i zašto, a gdje nismo, paralelizam i kada je bolji CG, a kada direktni solver.
+Metode, mjerenja i zaključci su detaljno opisani u [završnom izvještaju](docs/Zavrsni_izvjestaj_P08.pdf).
 
-[CG: rezultati](#cg-rezultati) · [CG i memorija](#cg-i-memorija) · [Kada CG, a kada direktni](#kada-cg-a-kada-direktni-solver) · [Direktni solver](#direktni-solver-rezultati) · [Kako ponoviti](#kako-ponoviti-rezultate) · [Svaki dio posebno](#svaki-dio-posebno)
+**Sadržaj:** [Pokretanje](#pokretanje) · [Sve komande](#sve-komande) · [Metode](#metode) · [Kako mjerimo](#kako-mjerimo) · [CG: rezultati](#cg-rezultati) · [CG i memorija](#cg-i-memorija) · [Kada CG, a kada direktni](#kada-cg-a-kada-direktni-solver) · [Direktni solver](#direktni-solver-rezultati) · [Struktura repozitorija](#struktura-repozitorija) · [Dokumenti](#dokumenti-i-literatura)
+
+## Ukratko
+
+- **CG je ograničen propusnošću memorije**, ne računom: po prenesenom bajtu uradi oko 0,15 operacija. Zato je ubrzan smanjivanjem broja bajtova po iteraciji (spojene vektorske operacije, skalirani Jacobi bez dijagonale, 16-bitne kolone, upis mimo keša) i paralelizacijom cijele iteracije, a ne samo množenja matrice vektorom.
+- **Naš CG prema Eigenovom**: sa istim Jacobi prekondicionerom i sa nitima brži je na 5 od 6 velikih matrica (1,61× do 2,17×), a sa IC(0) prekondicionerom 2,51× do 5,40× brži od najbržeg Eigenovog CG-a. Na malim matricama, koje staju u keš, Eigen je brži.
+- **Naš direktni solver** je sa nitima brži od najbržeg Eigenovog direktnog solvera na 13 od 15 matrica (1,15× do 3,01×).
+- **Kada koji solver**: na loše uslovljenim i srednje velikim matricama direktni solver je brži; na velikim 3D mrežama CG je 10,6× do 45,5× brži, a od 8 miliona nepoznatih direktni solver više ne staje u memoriju.
+
+Konačna mjerenja su urađena na laptopu sa procesorom AMD Ryzen 7 PRO 6850U (8 jezgara) i nalaze se u [`results/Ryzen-7-PRO-6850U/`](results/Ryzen-7-PRO-6850U/). Profilisanje u VTune-u i ranije faze su mjereni na laptopu sa Intel i5-1335U i na serveru AMD EPYC, kako je navedeno uz svaki rezultat.
+
+## Pokretanje
+
+### Šta je potrebno
+
+- Linux ili WSL2 na Windowsu (komande ispod su za Ubuntu i Debian);
+- x86-64 procesor; kod se prevodi sa `-O3 -march=native`;
+- `g++` sa podrškom za C++17, `python3` sa modulom `venv` i `git`;
+- oko 2 GB prostora na disku (od toga Intel MKL 1,1 GB) i internet za prvo pokretanje.
+
+### Prvo pokretanje
+
+```bash
+sudo apt update && sudo apt install g++ git python3 python3-venv
+git clone https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver
+cd PRS_Sparse_Linear_Systems_Solver
+
+./run.sh setup            # 1. alati, Eigen, Intel MKL, CHOLMOD i tri matrice iz zadatka
+./run.sh test             # 2. prevođenje i svi testovi (neobavezno, desetak minuta)
+./run.sh bench --quick    # 3. kratko poređenje sa Eigenom, oko 1 minut
+./run.sh ui               # 4. stranica sa svim rezultatima: http://localhost:8008
+```
+
+1. `setup` sve preuzima u folder projekta, pa `sudo` treba samo za prvu liniju. Ako `cmake` i `ninja` nisu instalirani, stavlja ih u lokalno Python okruženje. Matrice iz zadatka (`pegase_2`, `pegase_6`, `pegase_8`) provjerava SHA-256 otiskom.
+2. `test` prevodi projekat sa provjerama memorije (AddressSanitizer i UndefinedBehaviorSanitizer) i pokreće sve testove.
+3. `bench --quick` prevodi projekat sa optimizacijama (prvi put par minuta), poredi naš direktni solver sa Eigenovim direktnim solverima na tri matrice iz zadatka, ispiše tabelu i upiše rezultat u `results/<mašina>/poredjenje.csv`.
+4. `ui` pokreće lokalni server sa stranicom svih matrica i rezultata, i sačuvanih i novih.
+
+Bez Intel MKL-a i CHOLMOD-a: `./run.sh setup --bez-mkl`. Tada se poredi samo sa Eigenovim vlastitim solverima.
+
+**Za pouzdana mjerenja** laptop treba biti na punjaču, a drugi programi zatvoreni. Na WSL2 je `/mnt/c` spor, pa projekat treba klonirati u Linux folder, npr. `~/`. WSL2 dobija samo polovinu memorije računara; za najveću matricu, `Emilia_923`, treba oko 33 GB, pa u fajl `.wslconfig` u Windows korisničkom folderu treba upisati `[wsl2]` i ispod toga npr. `memory=48GB`, a zatim pokrenuti `wsl --shutdown`.
+
+### Samo pregled sačuvanih rezultata
+
+Za pregled rezultata nije potrebno ništa prevoditi:
+
+- `./run.sh rezultati` ispisuje sve tabele iz `results/` u terminalu;
+- `python ui/server.py` otvara istu stranicu kao `./run.sh ui`; radi i na Windowsu i treba samo Python, bez dodatnih paketa.
+
+### Sve komande
+
+Svaki dio se pokreće svojom komandom i, osim od `setup`, ne zavisi od ostalih. Komanda sama prevede ono što joj treba i upiše rezultat u `results/<mašina>/`, pa se dijelovi mogu pokretati bilo kojim redom i na različitim računarima. Duga mjerenja se mogu prekinuti; kad se ponovo pokrenu, nastavljaju gdje su stala. `./run.sh` bez argumenata ispisuje ovaj spisak.
+
+| Komanda | Šta radi | Trajanje | Rezultat |
+| --- | --- | --- | --- |
+| `./run.sh setup` | alati, Eigen, Intel MKL, CHOLMOD i tri matrice iz zadatka (27 MB) | zavisi od interneta | `build/`, `data/` |
+| `./run.sh setup --sve` | isto, i deset velikih matrica iz zbirke SuiteSparse | preuzimanje nekoliko GB | `data/` |
+| `./run.sh test` | svi testovi, i sa provjerama memorije | desetak minuta | ispis |
+| `./run.sh bench --quick` | direktni solveri, Eigenovi i naš, na matricama iz zadatka | oko 1 minut | `poredjenje.csv` |
+| `./run.sh cg` | CG: Eigenov sa Jacobi i IC, naš sa Jacobi, IC(0) i blok IC(0), na 1, 2, 4 i 8 niti, i propusnost memorije (STREAM) | oko 3 sata | `cg.csv`, `propusnost.csv` |
+| `./run.sh rast` | CG prema direktnom solveru na 3D mrežama od 40³ do 200³ tačaka | oko pola sata | `rast.csv` |
+| `./run.sh rast --sve` | isto, i mreže 150³ i 250³ (treba 48 GB memorije) | oko sat i po | `rast.csv` |
+| `./run.sh mjerenje` | direktni solveri, svi Eigenovi i naš, na svim matricama | nekoliko sati | `poredjenje.csv` |
+| `./run.sh provjera ldoor 6` | nezavisna provjera direktnog solvera u kratkom programu, na jednoj matrici i 6 niti; bez imena na matricama iz zadatka | par minuta | ispis |
+| `./run.sh rezultati` | tabele iz sačuvanih mjerenja | sekunde | ispis |
+| `./run.sh prikaz` | slike matrica i snimci rada niti za stranicu | | `prikaz/` |
+| `./run.sh ui` | stranica sa svim rezultatima | | http://localhost:8008 |
+| `./run.sh ui --izvoz prikaz.html` | ista stranica kao jedan HTML fajl, bez servera | sekunde | `prikaz.html` |
+| `./run.sh grijanje` | primjena: stan koji naš solver grije uživo | | browser |
+
+Za ponavljanje svih rezultata iz izvještaja redom: `setup --sve`, `test`, `cg`, `rast`, `mjerenje`, `prikaz`.
+
+### Jedno mjerenje
+
+Za jednu matricu, jedan solver ili jedan broj niti služi `./run.sh bench`:
+
+```bash
+./run.sh bench --cg --matrices thermal2 --solvers ours-cg,eigen-cg --threads 1,4             # CG sa Jacobijem, naš i Eigenov
+./run.sh bench --cg --matrices hood --solvers ours-cg-ic0,ours-cg-bj,eigen-cg-ic --threads 4  # prekondicioneri
+./run.sh bench --matrices pegase_2 --solvers ours-cholesky,eigen-cholmod --threads 1,2       # direktni solveri
+./run.sh bench --matrices poisson3d:60 --solvers ours-cholesky --threads 8                    # generisana 3D mreža 60³
+```
+
+| Vrsta | Solveri |
+| --- | --- |
+| CG | `eigen-cg` (Jacobi), `eigen-cg-ic` (Eigenov `IncompleteCholesky`), `ours-cg` (Jacobi), `ours-cg-ic0` (RCM + IC(0)), `ours-cg-bj` (blok IC(0)) |
+| direktni | `ours-cholesky`, `eigen-simplicial`, `eigen-ldlt`, `eigen-cholmod`, `eigen-pardiso`, sa varijantama koje ispisuje `./run.sh bench --help` |
+
+Sa `--cg` rezultat ide u `cg.csv`, inače u `poredjenje.csv`; `--out FAJL` ga upisuje u drugi fajl. Ostale opcije, npr. `--repeat 20`, ispisuje `./run.sh bench --help`. Pojedinačne CG metode, sa svim formatima i prekondicionerima i sa VTune profilima, opisuje [`docs/cg-komande.md`](docs/cg-komande.md).
+
+### Vlastita matrica
+
+Fajl se stavi u `data/`, a ime se navede bez nastavka:
+
+```bash
+./run.sh bench --matrices moja_matrica
+```
+
+Podržana su dva formata:
+
+- Matrix Market (`.mtx`);
+- tekst (`.txt`) kao u fajlovima iz zadatka: redovi `red kolona realni imaginarni` ili `red kolona vrijednost`, brojano od 1, sa oba trougla matrice.
+
+Ako matrica nije simetrična (Hermitska) ili nije pozitivno definitna, program to javi. Matrica se može dodati i na stranici, u dijelu Mjerenje.
+
+### Stranica sa rezultatima
+
+`./run.sh ui` otvara stranicu na adresi http://localhost:8008. Svaki prikaz ima svoju adresu, npr. `http://localhost:8008/#matrice/hood`.
+
+| Dio | Sadržaj |
+| --- | --- |
+| CG | Eigenov i naš CG na 1 do 8 niti, vrijeme i propusnost memorije prema STREAM-u za svaku matricu, svi prekondicioneri, CG prema direktnom solveru i rast na 3D mrežama |
+| Matrice | sve o jednoj matrici: ubrzanje i efikasnost po nitima i fazama, snimak rada niti, izgled matrice prije i poslije uređivanja, faktor `L` i poređenje sa drugim solverima |
+| Rezultati | sve matrice u jednoj tabeli koja se može sortirati, i ubrzanje prema količini posla |
+| Metoda | koraci direktnog solvera, njihova podjela na niti i animacija eliminacije na maloj mreži |
+| Primjena | stan koji naš solver grije uživo; bez prevedenog programa prikazuje se snimak |
+| Mjerenje | dodavanje vlastite matrice i mjerenje na ovom računaru |
+
+## Metode
+
+### Metoda konjugovanih gradijenata
+
+CG (Hestenes i Stiefel, 1952) kreće od približnog rješenja i popravlja ga dok relativni rezidual `‖b − A·x‖ / ‖b‖` ne padne ispod zadate granice. Svaka iteracija ima jedno množenje rijetke matrice vektorom, dva skalarna proizvoda, tri ažuriranja vektora i primjenu prekondicionera `M ≈ A`. Broj iteracija raste otprilike kao korijen iz uslovljenosti matrice, a dobar prekondicioner ga smanjuje.
+
+| Prekondicioner | Ideja | Paralelizam |
+| --- | --- | --- |
+| Jacobi | dijeljenje dijagonalom; rješava se skalirani sistem `D⁻¹ᐟ²·A·D⁻¹ᐟ²`, čija se jedinična dijagonala ne čuva | potpun |
+| simetrični Gauss–Seidel (SGS) | jedan prolaz naprijed i jedan nazad kroz trouglove matrice | trouglasta rješavanja na jednoj niti |
+| nepotpuni Cholesky, IC(0) (Meijerink i van der Vorst, 1977) | Cholesky faktor koji zadržava samo nenule matrice `A`, u jednostrukoj preciznosti | trouglasta rješavanja na jednoj niti |
+| RCM + IC(0) | IC(0) poslije Reverse Cuthill–McKee prenumerisanja, koje skuplja nenule uz dijagonalu | isto |
+| blok IC(0) | IC(0) na dijagonalnim blokovima, po jedan za svaku nit; veze među blokovima se izostavljaju | potpun, uz nešto više iteracija |
+
+Matrica se čuva u formatu CSR ili SELL-C-σ (Kreutzer i dr., 2014). Na više niti je paralelna cijela iteracija: množenje, skalarni proizvodi i ažuriranja vektora. Zbirovi se uvijek sabiraju istim redom, pa su rješenje i broj iteracija isti do bita za svaki broj niti. Detalji su u [`docs/kako-radi.md`](docs/kako-radi.md).
+
+### Direktni solver
+
+Solver rastavlja permutovanu matricu kao `P·A·Pᵀ = L·Lᴴ` i zatim rješava dva trouglasta sistema. Radi u četiri koraka:
+
+1. **uređivanje**: redoslijed eliminacije koji smanjuje popunu, minimalnim stepenom (Amestoy, Davis i Duff, 1996) ili nested dissectionom (George, 1973), u zavisnosti od toga koji daje manje posla;
+2. **simbolička analiza**: eliminaciono stablo, broj nenula svake kolone faktora i supernodi;
+3. **numerička faktorizacija**: multifrontalna (Duff i Reid, 1983), sa gustim kernelima; nezavisna podstabla su OpenMP zadaci, a veliki blokovi se dijele na pločice 192 × 192;
+4. **rješavanje**: naprijed kroz `L` i nazad kroz `Lᴴ`, po istom stablu zadataka.
+
+Cijeli solver je šablon po tipu broja, pa isti kod radi sa realnim i kompleksnim Hermitskim matricama.
+
+### Eigenovi solveri u poređenju
+
+| Solver | Šta je | Niti |
+| --- | --- | --- |
+| Eigen `ConjugateGradient` | Eigenov CG, sa Jacobi (`DiagonalPreconditioner`) ili `IncompleteCholesky` prekondicionerom | nitima dijeli samo množenje matrice vektorom |
+| Eigen `SimplicialLLT`, `SimplicialLDLT` | Eigenova vlastita rijetka Cholesky faktorizacija, kolonu po kolonu | 1 |
+| Eigen `CholmodDecomposition` | CHOLMOD iz zbirke SuiteSparse (Chen i dr., 2008). Sam bira redoslijed, a mjeri se i samo sa minimalnim stepenom (AMD). Na procesorima koji nisu Intelovi mjeri se i sa BLAS-om koji dolazi uz Eigen, jer je MKL-ov BLAS optimizovan za Intelove procesore | samo unutar gustih operacija (BLAS) |
+| Eigen `PardisoLLT` | Intel MKL PARDISO (Schenk i Gärtner, 2004), sa sva tri svoja redoslijeda | faktorizacija i rješavanje |
+
+Za svaku matricu se uzima najbrži Eigenov solver, sa redoslijedom i brojem niti koji mu najviše odgovaraju.
+
+## Kako mjerimo
+
+- Svi solveri dobijaju istu matricu, istu desnu stranu `b = A·x` za poznato `x` i iste opcije kompajlera (`-O3 -march=native`). Matrica ih čeka u memoriji u njihovom formatu, pa se kopiranje ne mjeri.
+- Svaka kombinacija matrice, solvera i broja niti radi u zasebnom procesu, sa nitima vezanim za fizičke jezgre (`OMP_PLACES`, `OMP_PROC_BIND`).
+- Svi dobijaju istu vrstu memorije: stranice od 2 MB, a oslobođena memorija ostaje procesu za sljedeće ponavljanje. Bez toga bi dio razlike dolazio od operativnog sistema, a ne od solvera.
+- Ponavljanja idu u dva prolaza, drugi obrnutim redoslijedom solvera. U tabelama je medijan; ako se prolazi razlikuju više od 10%, uz rezultat stoji zvjezdica (u CSV-u `nestabilno`).
+- Rezidual računa kod odvojen od svih solvera.
+- **CG**: vrijeme je od matrice u memoriji do rješenja, zajedno sa pravljenjem prekondicionera, dok relativni rezidual ne padne ispod 10⁻¹⁰, a najviše 2n iteracija. Na jednoj niti naš CG koristi sekvencijalni kod, a na više niti OpenMP kod. Eigenov `ConjugateGradient` radi sa `Lower|Upper` i matricom po redovima, jer jedino tako dijeli množenje nitima.
+- **Direktni solveri**: vrijeme je cijelo rješavanje, **analiza** (redoslijed eliminacije i struktura faktora), **faktorizacija** i **rješavanje** dva trouglasta sistema. Rješenje se prihvata ako je rezidual ispod 10⁻¹⁰.
+
+Rezultati se spremaju u `results/<mašina>/`: `cg.csv` (CG), `propusnost.csv` (STREAM), `rast.csv` (3D mreže) i `poredjenje.csv` (direktni solveri), jedan red po ponavljanju, zajedno sa procesorom, verzijama biblioteka i commitom.
 
 ## CG: rezultati
 
@@ -65,7 +231,7 @@ Svaki je uzet sa najboljim brojem niti. Na velikim matricama je naš najbrži CG
 
 ### Gdje je naš CG sporiji
 
-- **Jedna nit na Ryzenu.** Maskirani kernel, koji je na Intelu uklonio pogrešna predviđanja grananja, čita vektor `x` AVX2 gather instrukcijom (`VGATHERDPD`). Na Intelovoj jezgri Golden Cove ona je 7 mikrooperacija, jedna na 2 takta, a na AMD-ovoj Zen 3 mikrokod od 23 mikrooperacije, jedna na 4 takta ([uops.info](https://uops.info/html-instr/VGATHERDPD_YMM_VSIB_XMM_YMM.html)). Eigenova iteracija na jednoj niti traje na Ryzenu i na i5-1335U skoro isto, a naša je na Ryzenu 1,37 do 1,97 puta sporija; najviše na `hood`, gdje gather radi najviše posla. Isti kod je na i5 i na `hood` bio 1,09× brži od Eigena. Ovo nismo izmjerili profilerom (VTune-ove analize mikroarhitekture rade samo na Intelu), pa je dokaz posredan. Popravka bi bila izbor kernela po procesoru.
+- **Jedna nit na Ryzenu.** Maskirani kernel, koji je na Intelu uklonio pogrešna predviđanja grananja, čita vektor `x` AVX2 gather instrukcijom (`VGATHERDPD`). Na Intelovoj jezgri Golden Cove ona je 7 mikrooperacija, jedna na 2 takta, a na AMD-ovoj Zen 3 mikrokod od 23 mikrooperacije, jedna na 4 takta ([uops.info](https://uops.info/html-instr/VGATHERDPD_YMM_VSIB_XMM_YMM.html)). Eigenova iteracija na jednoj niti traje na Ryzenu i na i5-1335U skoro isto, a naša je na Ryzenu 1,37 do 1,97 puta sporija; najviše na `hood`, gdje gather radi najviše posla. Isti kod je na i5 i na `hood` bio 1,09× brži od Eigena. Ovo nije potvrđeno profilerom (VTune-ove analize mikroarhitekture rade samo na Intelovim procesorima), pa je objašnjenje posredno. Rješenje bi bio izbor kernela prema procesoru pri pokretanju.
 - **`hood` sa nitima.** Red ima 49 nenula, pa množenje nosi skoro sve bajtove i Eigenovo paralelno množenje dostiže memoriju, a naše je i dalje sporije po bajtu.
 - **Male matrice.** Kad sve stane u keš, odlučuju troškovi koje velike matrice ne vide: naš CG u svakoj iteraciji nekoliko puta pokreće i sinhronizuje niti, a Eigen jednom. Kompleksne matrice (`pegase_2`) naš CG rješava u realnom obliku dvostruke veličine, pa prenese i izračuna više od Eigenovog kompleksnog CG-a.
 
@@ -83,7 +249,7 @@ Svaki je uzet sa najboljim brojem niti. Na velikim matricama je naš najbrži CG
 | Blok-Jacobi IC(0) | trouglasta rješavanja na svim nitima | [`block_jacobi.cpp`](src/precond/block_jacobi.cpp) |
 | SELL-C-σ format | redovi slične dužine se množe zajedno | [`sell.hpp`](include/ssolve/sell.hpp) |
 
-Neke ideje nisu uspjele i izbačene su: grupisanje redova po dužini je zbunilo hardversko učitavanje unaprijed (13,8 umjesto 11,9 ms po iteraciji), a velike memorijske stranice su sve vektore stavile na iste adrese modulo 2 MB (15,3 umjesto 11,4 ms).
+Dvije isprobane promjene su usporile kod i nisu zadržane: grupisanje redova po dužini je zbunilo hardversko učitavanje unaprijed (13,8 umjesto 11,9 ms po iteraciji), a velike memorijske stranice su sve vektore stavile na iste adrese modulo 2 MB (15,3 umjesto 11,4 ms).
 
 ## CG i memorija
 
@@ -119,7 +285,7 @@ Direktni solver je suprotan slučaj: isti broj iz faktora koristi mnogo puta, pa
 
 CG treba samo matricu i nekoliko vektora, ali broj iteracija raste sa uslovljenošću matrice. Direktni solver ne zavisi od uslovljenosti, ali mu posao i memorija zavise od toga koliko faktor naraste.
 
-- **Profesorove matrice** su male, ali loše uslovljene. CG im treba hiljade do desetine hiljada iteracija, a `pegase_8` ne riješi ni Eigen ni naš CG. Direktni solver ih riješi za nekoliko milisekundi, 56,1× do 395× brže od najboljeg CG-a.
+- **Matrice iz zadatka** (`pegase`) su male, ali loše uslovljene. CG im treba hiljade do desetine hiljada iteracija, a `pegase_8` ne riješi ni Eigen ni naš CG. Direktni solver ih riješi za nekoliko milisekundi, 56,1× do 395× brže od najboljeg CG-a.
 - **Mreže iz SuiteSparse-a** srednje veličine: faktor staje u memoriju (najviše 1,1 GB), a direktni solver ga računa gustim kernelima iz keša. Najbrži CG je ovdje sporiji od našeg direktnog solvera.
 - **Generisani grafovi** (`slucajni_graf`, `mreza_cvorista`) nemaju male separatore, pa faktor ima 66 do 124 puta više nenula od matrice, a dobro su uslovljeni. Tu je CG 53 do 95 puta brži od direktnog solvera.
 - **Najveća 3D matrica, `Emilia_923`.** Faktor ima 1,65 milijardi nenula: najbrži direktni solver treba 18 GB memorije i 139 s sa 4 niti, a na laptopu sa 16 GB nijedan direktni solver nije mogao ni početi. Naš CG sa Jacobijem ju je na tom laptopu, na jednoj niti, riješio za 115 s sa oko pola gigabajta.
@@ -141,7 +307,6 @@ Memorija je vršna memorija procesa, a „ne staje” znači da bi direktni solv
 - **Rast prati teoriju**: vrijeme direktnog solvera raste otprilike kao n<sup>2,0</sup>, a CG-a kao n<sup>1,3</sup>, blizu onoga što teorija kaže za posao (n<sup>2</sup> i n<sup>4/3</sup>).
 - **Na 200³** (8.000.000 nepoznatih) direktni solver bi trebao oko 233 GB, pa nije mogao ni početi, a CG je sistem riješio za 17,6 s sa 5,4 GB.
 - Sa istim Jacobi prekondicionerom je naš CG na ovim mrežama od 60³ naviše 1,56× do 2,19× brži od Eigenovog.
-
 
 ## Direktni solver: rezultati
 
@@ -165,7 +330,7 @@ Kad oba smiju koristiti više niti, naš solver je brži od najbržeg Eigenovog 
 | `ldoor` | 952.203 | 4,38 s (Cholmod, AMD, Eigen BLAS) | 3,29 s (Pardiso, par. ND, 8) | 3,50 s | 1,49 s (4) | **1,25×** | **2,20×** |
 | `audikw_1` | 943.695 | 134 s (Cholmod, Eigen BLAS) | 78,0 s (Cholmod, 4) | 136 s | 61,8 s (4) | **0,99×** | **1,26×** |
 
-Vrijeme je cijelo rješavanje, od matrice do `x`. „Više niti“ je najbolje od 2, 4 i 8 niti, a u zagradi je broj niti. Zadnja kolona poredi naš solver sa najbržim Eigenovim uopšte, i kad je to onaj na jednoj niti. Prosjeci su geometrijske sredine. Uz zvjezdicu su se dva prolaza mjerenja razlikovala više od 10%. AMD je minimalni stepen, „par. ND“ paralelni nested dissection iz MKL-a, a „Eigen BLAS“ CHOLMOD sa gustim operacijama iz Eigena umjesto MKL-a, koji je pisan za Intelove procesore. Prve tri matrice su profesorove. `pegase_2` i `pegase_8` su kompleksne, a `pegase_6` nema imaginarni dio, pa je svi solveri rješavaju kao realnu. `slucajni_graf` i `mreza_cvorista` su grafovi bez malih separatora, na kojima naš način uređivanja nema prednost (`scripts/make_graphs.py`).
+Vrijeme je cijelo rješavanje, od matrice do `x`. „Više niti“ je najbolje od 2, 4 i 8 niti, a u zagradi je broj niti. Zadnja kolona poredi naš solver sa najbržim Eigenovim uopšte, i kad je to onaj na jednoj niti. Prosjeci su geometrijske sredine. Uz zvjezdicu su se dva prolaza mjerenja razlikovala više od 10%. AMD je minimalni stepen, „par. ND“ paralelni nested dissection iz MKL-a, a „Eigen BLAS“ CHOLMOD sa gustim operacijama iz Eigena umjesto MKL-a, koji je pisan za Intelove procesore. Prve tri matrice (`pegase`) su zadate uz projekat. `pegase_2` i `pegase_8` su kompleksne, a `pegase_6` nema imaginarni dio, pa je svi solveri rješavaju kao realnu. `slucajni_graf` i `mreza_cvorista` su grafovi bez malih separatora, na kojima naš način uređivanja nema prednost (`scripts/make_graphs.py`).
 
 Odakle razlika, na primjeru `G3_circuit` sa 8 niti:
 
@@ -187,7 +352,7 @@ Gdje Eigen nije sporiji:
 
 Zašto poredimo sa bibliotekama koje Eigen poziva, a ne samo sa njegovim kodom: Eigenov vlastiti `SimplicialLLT` radi broj po broj, bez gustih blokova, pa je na `apache2` sporiji od našeg solvera 31 puta. Pošteno poređenje je ono sa CHOLMOD-om i MKL PARDISO-m, i to sa redoslijedom koji im na toj matrici najviše odgovara.
 
-Ranija verzija ove tabele je pokazivala veće odnose, do 2,29 puta na `pegase_2`. CHOLMOD tada nije radio u najbržem načinu, Eigenu se mjerilo i kopiranje matrice u njegov format, a velike memorijske stranice je dobijao samo naš solver. To je ispravljeno, a `./run.sh provjera` ponavlja poređenje u programu koji se može pročitati za par minuta.
+Rezultat ne zavisi od našeg mjernog programa: `./run.sh provjera` ponavlja poređenje u kratkom programu ([`apps/check_against_eigen.cpp`](apps/check_against_eigen.cpp)) koji poziva Eigenove klase direktno, kako bi ih pozvao svaki korisnik Eigena, i ne dijeli kod sa mjernim programom. Ispis je u `results/Ryzen-7-PRO-6850U/provjera.txt`.
 
 Mjereno je na laptopu sa AMD Ryzen 7 PRO 6850U (8 jezgara, 16 logičkih procesora), 48 GB memorije za WSL2, GCC 15.2, Eigen 5.0.1, MKL 2026.0.3 i CHOLMOD 5.3.4, na punjaču. Na `Emilia_923` i `audikw_1` su Eigenovi vlastiti solveri i varijante sa minimalnim stepenom preskočeni jer bi trajali satima, a PARDISO sa minimalnim stepenom na `Emilia_923` traži 55 GB. Ranije mjerenje na Intel i5-1335U je u `results/i5-1335U-wsl2/`.
 
@@ -258,123 +423,26 @@ Svaki korak od 20 sekundi je jedan sistem `A·x = b` sa istom matricom i novom d
 
 Model je pojednostavljen: stan se gleda odozgo, zrak u sobi se miješa kao da jako dobro provodi toplotu, a sunca, ljudi i susjednih stanova nema. Opisan je u [`apps/heat_model.hpp`](apps/heat_model.hpp).
 
-## Kako ponoviti rezultate
-
-Potreban je Linux, ili WSL2 na Windowsu. Na Ubuntuu i Debianu:
-
-```bash
-sudo apt update && sudo apt install g++ git python3 python3-venv
-git clone https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver
-cd PRS_Sparse_Linear_Systems_Solver
-
-./run.sh setup            # cmake, Eigen, Intel MKL, CHOLMOD i tri profesorove matrice
-./run.sh bench --quick    # direktni solveri na profesorovim matricama, oko 1 min
-./run.sh ui               # rezultati u browseru, na http://localhost:8008
-```
-
-`setup` sve preuzima u folder projekta, pa `sudo` treba samo za prvu liniju. Intel MKL zauzima 1,1 GB. Bez njega i CHOLMOD-a (`./run.sh setup --bez-mkl`) poredi se samo sa Eigenovim vlastitim solverima.
-
-Laptop neka bude na punjaču, a drugi programi zatvoreni. Na WSL2 je `/mnt/c` spor, pa projekat klonirajte u Linux folder, npr. `~/`. WSL2 uzima samo pola memorije računara. Za `Emilia_923` treba oko 33 GB, pa u fajl `.wslconfig` u svom Windows folderu upišite `[wsl2]` i ispod toga npr. `memory=48GB`, i pokrenite `wsl --shutdown`.
-
-### Svaki dio posebno
-
-Svaki dio se pokreće svojom komandom i ne zavisi od ostalih, osim od `setup`. Komanda sama prevede ono što joj treba i upiše rezultat u `results/<mašina>/`, pa se dijelovi mogu raditi bilo kojim redom, i na različitim računarima. Duga mjerenja se mogu prekinuti, a kad se ponovo pokrenu nastavljaju gdje su stala.
-
-| Dio | Komanda | Traje | Rezultat |
-| --- | --- | --- | --- |
-| testovi, i sa provjerama memorije (ASan i UBSan) | `./run.sh test` | desetak minuta | ispis |
-| deset velikih matrica iz SuiteSparse-a | `./run.sh setup --sve` | preuzimanje nekoliko GB | `data/` |
-| CG: Eigenov sa Jacobi i IC, naš sa Jacobi, IC(0) i blok IC(0), na 1, 2, 4 i 8 niti, i propusnost memorije | `./run.sh cg` | oko 3 sata | `cg.csv`, `propusnost.csv` |
-| CG prema direktnom solveru na 3D mrežama od 40³ do 200³ | `./run.sh rast` | oko pola sata | `rast.csv` |
-| isto, i mreže 150³ i 250³ (treba 48 GB memorije) | `./run.sh rast --sve` | oko sat i po | `rast.csv` |
-| direktni solveri: svi Eigenovi i naš, na svim matricama | `./run.sh mjerenje` | nekoliko sati | `poredjenje.csv` |
-| nezavisna provjera direktnog solvera, u kratkom programu | `./run.sh provjera ldoor 6` | par minuta | ispis |
-| tabele iz sačuvanih mjerenja | `./run.sh rezultati` | sekunde | ispis |
-| slike matrica i snimci rada niti za stranicu | `./run.sh prikaz` | | `prikaz/` |
-| stranica sa svim rezultatima | `./run.sh ui` | | http://localhost:8008 |
-| stranica kao jedan fajl, bez servera | `./run.sh ui --izvoz prikaz.html` | sekunde | `prikaz.html` |
-| stan koji naš solver grije uživo | `./run.sh grijanje` | | browser |
-
-Za samo jednu matricu, jedan solver ili jedan broj niti služi `./run.sh bench`:
-
-```bash
-./run.sh bench --cg --matrices thermal2 --solvers ours-cg,eigen-cg --threads 1,4          # CG sa Jacobijem, naš i Eigenov
-./run.sh bench --cg --matrices hood --solvers ours-cg-ic0,ours-cg-bj,eigen-cg-ic --threads 4  # prekondicioneri
-./run.sh bench --matrices pegase_2 --solvers ours-cholesky,eigen-cholmod --threads 1,2      # direktni
-./run.sh bench --matrices poisson3d:60 --solvers ours-cholesky --threads 8                   # generisana 3D mreža 60³
-```
-
-CG solveri su `eigen-cg`, `eigen-cg-ic`, `ours-cg` (Jacobi), `ours-cg-ic0` (RCM + IC(0)) i `ours-cg-bj` (blok IC(0)), a direktni `ours-cholesky` i Eigenovi `eigen-simplicial`, `eigen-ldlt`, `eigen-cholmod` i `eigen-pardiso`, sa varijantama koje ispisuje `./run.sh bench --help`. Sa `--cg` rezultat ide u `cg.csv`, inače u `poredjenje.csv`, a `--out FAJL` ga upisuje u drugi fajl. Pojedinačne CG metode, sa svim formatima i prekondicionerima i sa VTune profilima, opisuje [`docs/cg-komande.md`](docs/cg-komande.md).
-
-### Druga matrica
-
-Stavite fajl u `data/` i navedite njegovo ime bez nastavka:
-
-```bash
-./run.sh bench --matrices moja_matrica
-```
-
-Podržana su dva formata:
-
-- Matrix Market (`.mtx`);
-- tekst (`.txt`) kao u profesorovim fajlovima: redovi `red kolona realni imaginarni` ili `red kolona vrijednost`, brojano od 1, sa oba trougla matrice.
-
-Ako matrica nije simetrična ili nije pozitivno definitna, program to javi. Matrica se može dodati i na stranici, u dijelu Mjerenje. Ostale opcije, npr. `--threads 1,2,4,8` i `--repeat 20`, ispisuje `./run.sh bench --help`.
-
-## Kako čitati rezultate
-
-**CG.** Vrijeme je od matrice u memoriji do rješenja, zajedno sa pravljenjem prekondicionera, dok relativni rezidual `‖b − A·x‖ / ‖b‖` ne padne ispod 10⁻¹⁰, a najviše 2n iteracija. Na jednoj niti naš CG koristi sekvencijalni kod, a na više niti OpenMP kod. Eigenov `ConjugateGradient` radi sa `Lower|Upper` i matricom po redovima, jer jedino tako dijeli množenje nitima.
-
-**Direktni solveri.** Svako mjerenje je cijelo rješavanje: **analiza** (redoslijed eliminacije i struktura faktora), **faktorizacija** (`A = L·Lᴴ`) i **rješavanje** dva trouglasta sistema. Kolona `odnos` kaže koliko je puta naš solver brži od najbržeg Eigenovog sa najviše toliko niti. Broj ispod 1 znači da je sporiji.
-
-| Solver | Šta je | Niti |
-| --- | --- | --- |
-| Eigen SimplicialLLT, SimplicialLDLT | Eigenova vlastita faktorizacija | 1 |
-| Eigen Cholmod | CHOLMOD (SuiteSparse) kroz Eigenov `CholmodDecomposition`, sa MKL BLAS-om. Sam bira metodu, a mjeri se i samo sa minimalnim stepenom (AMD). Na procesorima koji nisu Intelovi mjeri se i sa BLAS-om koji dolazi uz Eigen, jer MKL tamo može biti sporiji | više |
-| Eigen Pardiso | Intel MKL PARDISO kroz Eigenov `PardisoLLT`, sa sva tri svoja redoslijeda | više |
-| **naš Cholesky** | `src/cholesky/` | više |
-
-Uslovi su isti za sve:
-
-- svi solveri dobijaju istu matricu, istu desnu stranu i iste opcije kompajlera (`-O3 -march=native`). Matrica ih čeka u njihovom formatu, pa se kopiranje ne mjeri;
-- svaki solver radi u svom procesu, sa nitima vezanim za jezgre;
-- svi dobijaju istu vrstu memorije: stranice od 2 MB, a oslobođena memorija ostaje za sljedeće ponavljanje. Naš solver velike stranice traži sam, a biblioteke ne, pa bi bez ovoga dio razlike dolazio od operativnog sistema;
-- ponavljanja idu u dva prolaza, drugi obrnutim redom. Ako se prolazi razlikuju više od 10%, uz rezultat piše `nestabilno`;
-- vrijeme je medijan, a rezidual `‖b − A·x‖ / ‖b‖` računa kod odvojen od svih solvera. Rješenje se prihvata ako je ispod 10⁻¹⁰.
-
-Rezultati se spremaju u `results/<mašina>/poredjenje.csv` (direktni), `cg.csv` (CG) i `rast.csv` (3D mreže), jedan red po ponavljanju, zajedno sa procesorom, verzijama i commitom.
-
-## Stranica
-
-`./run.sh ui` otvara prikaz svih matrica i rezultata. Sačuvani rezultati se vide i na Windowsu, bez kompajliranja: `python ui/server.py`.
-
-- **CG**: Eigenov i naš CG na 1–8 niti, vrijeme i propusnost memorije prema STREAM-u za svaku matricu, svi prekondicioneri, CG prema direktnom solveru i, kad postoji `rast.csv`, rast na 3D mrežama.
-- **Matrice**: sve o jednoj matrici. Ubrzanje i efikasnost po nitima i fazama, snimak rada niti, na šta niti troše vrijeme, izgled matrice prije i poslije uređivanja, njen faktor `L`, redoslijedi i poređenje sa drugim solverima.
-- **Rezultati**: sve matrice u jednoj tabeli koja se može sortirati, i ubrzanje prema količini posla.
-- **Metoda**: koraci direktnog solvera i njihova podjela na niti, i animacija eliminacije na maloj mreži.
-- **Primjena**: stan koji naš solver grije uživo. Bez kompajliranog programa vrti se snimak.
-- **Mjerenje**: dodavanje svoje matrice i mjerenje na ovom računaru.
-
-Svaki prikaz ima svoju adresu, npr. `http://localhost:8008/#matrice/hood`.
-
-## Folderi
+## Struktura repozitorija
 
 | Folder | Sadržaj |
 | --- | --- |
+| `include/ssolve/` | javni interfejs; početne tačke su `cg.hpp` i `cholesky.hpp` |
 | `src/solvers/`, `src/backends/`, `src/precond/`, `src/formats/` | CG: iteracija, sekvencijalni i OpenMP kerneli, prekondicioneri, formati i prenumerisanje |
-| `src/cholesky/` | direktni solver: uređivanje, analiza, faktorizacija |
-| `include/ssolve/` | javni interfejs. Počnite od `cg.hpp` i `cholesky.hpp` |
-| `apps/`, `bench/` | programi i mjerenja, uključujući sve što poziva Eigen |
-| `scripts/`, `ui/`, `run.sh` | poređenje, stranica i komande |
+| `src/cholesky/` | direktni solver: uređivanje, analiza, faktorizacija i rješavanje |
+| `apps/`, `bench/` | programi i mjerni kod, uključujući sve pozive Eigena |
+| `scripts/`, `ui/`, `run.sh` | mjerni program, stranica i komande |
 | `tests/` | testovi |
 | `results/` | sačuvana mjerenja, po mašinama |
+| `docs/` | izvještaji i dokumentacija |
 
-## Dokumenti
+## Dokumenti i literatura
 
-- [Završni izvještaj CPU faze](docs/Zavrsni_izvjestaj_P08.pdf): od zadatka do zaključaka, sa rastavljanjem razlike prema Eigenu i analizom memorije
-- [Kako rade naši solveri](docs/kako-radi.md): ideja, koraci i šta je paralelno
-- [Literatura](docs/literatura.md): radovi po kojima je pisan kod i korištene biblioteke
+- [Završni izvještaj CPU faze](docs/Zavrsni_izvjestaj_P08.pdf): zadatak, metode, mjerenja, analiza razlika prema Eigenu, uloga memorije i zaključci, sa popisom literature
+- [Kako rade naši solveri](docs/kako-radi.md): ideja i koraci oba solvera i šta se dijeli nitima
 - [CG solver: komande i mjerenja](docs/cg-komande.md): pojedinačne CG metode, formati i prekondicioneri, sa VTune profilima
+- [Profilisanje po metodama](docs/profiling-po-metodama.md): VTune analiza sekvencijalnih CG metoda
+- [Literatura](docs/literatura.md): radovi po kojima je pisan kod
 - Raniji izvještaji: [solver i optimizacije](docs/Paralelni%20solver%20rijetkih%20linearnih%20sistema%20Tim%201.pdf), [OpenMP](docs/Izvjestaj_OpenMP_6_12.pdf) i [mjerenja na AMD EPYC-u](results/OpenMP_AMD/OpenMP_mjerenja.pdf)
 
-Stari fajlovi koji nisu potrebni za ponavljanje rezultata (izvozi profilera, rješenja, stari planovi) su pod oznakom [`prije-ciscenja`](https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver/tree/prije-ciscenja).
+Fajlovi iz ranijih faza koji nisu potrebni za ponavljanje rezultata (izvozi profilera, rješenja, planovi) sačuvani su pod oznakom [`prije-ciscenja`](https://github.com/mkaya95/PRS_Sparse_Linear_Systems_Solver/tree/prije-ciscenja).

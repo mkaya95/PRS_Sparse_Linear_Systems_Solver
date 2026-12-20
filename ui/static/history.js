@@ -41,7 +41,7 @@
     return h("section", null,
       h("h2", null, "CG i direktni solver"),
       h("p", null, "Vrijeme do rješenja na jednoj niti, do reziduala 10⁻¹⁰. CG-u treba sve više iteracija što je matrica lošije uslovljena, a direktni solver "
-        + "uvijek uradi isti broj operacija, pa je na profesorovim matricama desetine do stotine puta brži. CG pobjeđuje gdje faktor naraste mnogo više od "
+        + "uvijek uradi isti broj operacija, pa je na matricama iz zadatka (pegase) desetine do stotine puta brži. CG pobjeđuje gdje faktor naraste mnogo više od "
         + "matrice: na generisanim grafovima i na velikim 3D problemima."),
       h("div", null,
         legend([...solvers.map(([, label, role]) => [label, `var(--${role})`, "dot"]), ["nije konvergiralo", "var(--surface)", "dot open"]]),

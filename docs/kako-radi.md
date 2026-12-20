@@ -5,13 +5,13 @@ Repozitorij ima dva solvera za `A·x = b`, gdje je `A` rijetka, simetrična (ili
 | | Direktni: Cholesky | Iterativni: konjugovani gradijenti (CG) |
 | --- | --- | --- |
 | Ideja | Jednom rastavi `A` na `L·Lᴴ`, pa riješi dva trouglasta sistema | Popravlja približno rješenje dok greška ne padne ispod zadate |
-| Brojevi | realni i kompleksni | realni |
-| Tačnost | do zaokruživanja, oko 1e-16 | koliko se traži, kod nas 1e-8 |
+| Brojevi | realni i kompleksni | realni; kompleksni Hermitski u ekvivalentnom realnom obliku dvostruke veličine |
+| Tačnost | do zaokruživanja, oko 1e-16 | koliko se traži; u mjerenjima relativni rezidual 1e-10 |
 | Memorija | raste sa popunjavanjem, može biti mnogo veća od `A` | malo više od `A` |
-| Kad je bolji | teške i srednje velike matrice, više desnih strana | ogromne matrice čiji `L` ne stane u memoriju |
+| Kad je bolji | loše uslovljene i srednje velike matrice, više desnih strana sa istom matricom | velike matrice čiji faktor `L` naraste mnogo više od `A`, npr. velike 3D mreže |
 | Kod | `src/cholesky/`, `include/ssolve/cholesky.hpp` | `include/ssolve/cg.hpp`, `src/backends/` |
 
-Glavno poređenje sa Eigenom koristi direktni solver. Profesorove `pegase` matrice su loše uslovljene, pa CG na njima treba previše iteracija. Na i5-1335U naš CG (RCM + IC(0)) za `pegase_6` treba 0,38 s, za `pegase_2` 7,8 s, a na `pegase_8` ne stigne do 1e-10 ni poslije 2n iteracija. Direktni solver ih na jednoj niti riješi za 7, 10 i 26 ms. CG se sa Eigenovim poredi posebno: `./run.sh cg` mjeri Eigenov `ConjugateGradient` sa Jacobi i sa `IncompleteCholesky` prekondicionerom, naš CG sa istim Jacobi prekondicionerom, i naš sa IC(0) poslije RCM-a, u dva oblika: sa cijelim IC(0), čija trougaona rješavanja idu na jednoj niti, i sa blok-Jacobi IC(0), gdje svaka nit ima svoj blok. Sve to sa 1, 2, 4, ... niti.
+Glavni solver projekta je CG; direktni solver je dodat za loše uslovljene matrice. Na matricama iz zadatka (`pegase`) CG treba hiljade do desetine hiljada iteracija, a na `pegase_8` ne stigne do reziduala 1e-10 ni poslije 2n iteracija, dok ih direktni solver riješi za nekoliko milisekundi. CG se poredi sa Eigenovim `ConjugateGradient` (`./run.sh cg`): Eigenov sa Jacobi i sa `IncompleteCholesky` prekondicionerom, naš sa istim Jacobi prekondicionerom i naš sa IC(0) poslije RCM-a, u dva oblika: sa cijelim IC(0), čija trouglasta rješavanja idu na jednoj niti, i sa blok IC(0), gdje svaka nit ima svoj blok. Direktni solver se poredi sa svim direktnim solverima koje Eigen nudi (`./run.sh mjerenje`). Rezultati oba poređenja su u [README-u](../README.md).
 
 ## Direktni solver
 

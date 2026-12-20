@@ -2,9 +2,9 @@
 
 Projekat P08: sekvencijalni CG solver za rijetke sisteme, upoređen sa Eigenom. Matrica: `thermal2` (1.228.045 redova, 8.580.313 nenultih elemenata, oko 7 po redu). Računar: laptop sa i5-1335U, Ubuntu 24.04, Intel VTune 2026.6, na struji, jedna performansna jezgra.
 
-## Ukratko (prvi slajd)
+## Ukratko
 
-Profesor je tražio tri stvari. Odgovor na svaku:
+Zahtjevi ove faze i šta je urađeno:
 
 | Zahtjev | Šta je urađeno |
 | --- | --- |
@@ -164,9 +164,9 @@ Program sada vuče podatke iz memorije brzinom od 23 do 26 GB/s, što VTune za o
 
 Memory bound se smanjuje samo ako čitamo **manje bajtova**. Zato smo to i radili: Jacobi bez dijagonale (−14% matrice), `float` faktor (−⅓ prekondicionera), spojene petlje (manje prolaza kroz vektore). Svaka od tih promjena je ubrzala kod.
 
-**Dvije bitne napomene za profesora:**
+**Dvije napomene:**
 
-- Kod Jacobija i SELL-a memory bound je 39 do 49% jer je to čisto čitanje memorije: jedno množenje i sabiranje po 12 bajtova. Takav kod je po prirodi ograničen memorijom (memory-bound), i to je fizika, a ne greška u kodu.
+- Kod Jacobija i SELL-a memory bound je 39 do 49% jer je to čisto čitanje memorije: jedno množenje i sabiranje po 12 bajtova. Takav kod je po prirodi ograničen memorijom (memory-bound), i to je osobina algoritma, a ne greška u kodu.
 - Ovo je upravo stanje koje se traži prije paralelizacije. Jedna jezgra više ne gubi vrijeme na pogrešna pogađanja i drži memoriju zauzetom. Jedna jezgra može imati samo ograničen broj zahtjeva prema memoriji u isto vrijeme, pa očekujemo da više jezgri zajedno izvuče više; koliko, pokazaće mjerenje sa nitima.
 
 ## 6. Zašto CPI 0,2 nije realan za ovaj kod

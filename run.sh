@@ -1,35 +1,42 @@
 #!/usr/bin/env bash
 # Sve komande projekta na jednom mjestu. Radi na Linuxu i WSL2.
 #
-#   ./run.sh setup            alati, Eigen, Intel MKL, CHOLMOD i profesorove matrice (27 MB)
-#   ./run.sh setup --sve      isto, i deset velikih matrica iz SuiteSparsea (nekoliko GB)
-#   ./run.sh setup --bez-mkl  bez Intel MKL-a (1,1 GB) i CHOLMOD-a. Tada se poredi samo sa Eigenovim vlastitim
-#                             solverima, koji rade na jednoj niti
-#   ./run.sh test             build sa provjerama memorije i svi testovi
-#   ./run.sh bench --quick    poređenje sa Eigenom na profesorovim matricama, oko 1 min
-#   ./run.sh bench            poređenje na svim matricama iz foldera data/
-#   ./run.sh mjerenje         cijelo mjerenje za izvještaj: sve matrice iz foldera data/ i dva grafa koja sam napravi.
-#                             Traje satima. Može se prekinuti, a kad se ponovo pokrene nastavlja gdje je stalo
-#   ./run.sh cg               CG: Eigenov sa Jacobi i sa IC prekondicionerom, naš sa istim Jacobijem, sa IC(0) i sa
-#                             blok IC(0), na 1, 2, 4 i 8 niti, na matricama do 20 miliona nenula, i propusnost memorije
-#                             (STREAM). Oko 3 sata, i isto nastavlja gdje je stalo
-#   ./run.sh rast             CG i direktni solver na sve većim 3D mrežama (poisson3d, od 64 hiljade do 8 miliona
-#                             nepoznatih), sa svim jezgrama: gdje CG postaje brži i gdje direktnom ponestane memorije.
-#                             Oko pola sata na laptopu sa 8 jezgara, i isto nastavlja gdje je stalo
-#   ./run.sh rast --sve       isto, i mreže od 3,4 i 15,6 miliona nepoznatih. Oko sat i po, a treba 48 GB memorije
-#   ./run.sh provjera [IME [NITI]]   isto poređenje u jednom kratkom programu (apps/check_against_eigen.cpp), bez
-#                             ostatka našeg koda za mjerenje. Bez imena ide kroz profesorove matrice
-#   ./run.sh rezultati        ponovo ispisuje sačuvane tabele: direktni solveri, CG i rast
-#   ./run.sh prikaz           slike matrica i snimak rada niti za stranicu (bench ih ne pravi)
-#   ./run.sh ui               prikaz rezultata u browseru
-#   ./run.sh grijanje         stan koji naš solver grije uživo, u browseru
-#   ./run.sh ui --izvoz F     isti prikaz kao jedan HTML fajl F, radi i bez servera
+# Prvo pokretanje:
+#   ./run.sh setup            alati, Eigen, Intel MKL, CHOLMOD i tri matrice iz zadatka (pegase, 27 MB)
+#   ./run.sh test             build sa provjerama memorije (ASan, UBSan) i svi testovi
+#   ./run.sh bench --quick    poređenje direktnih solvera sa Eigenom na matricama iz zadatka, oko 1 minut
+#   ./run.sh ui               stranica sa svim rezultatima, na http://localhost:8008
+#
+# Priprema:
+#   ./run.sh setup --sve      isto kao setup, i deset velikih matrica iz zbirke SuiteSparse (nekoliko GB)
+#   ./run.sh setup --bez-mkl  bez Intel MKL-a (1,1 GB) i CHOLMOD-a; tada se poredi samo sa Eigenovim vlastitim solverima
+#
+# Mjerenja za izvještaj (rezultat ide u results/<mašina>/; prekinuto mjerenje nastavlja gdje je stalo):
+#   ./run.sh cg               CG: Eigenov sa Jacobi i IC prekondicionerom, naš sa Jacobi, IC(0) i blok IC(0), na 1, 2, 4
+#                             i 8 niti, na matricama do 20 miliona nenula, i propusnost memorije (STREAM). Oko 3 sata.
+#                             Rezultat: cg.csv i propusnost.csv
+#   ./run.sh rast             CG i direktni solver na sve većim 3D mrežama, od 40³ do 200³ tačaka (64 hiljade do 8 miliona
+#                             nepoznatih), sa svim jezgrama. Oko pola sata. Rezultat: rast.csv
+#   ./run.sh rast --sve       isto, i mreže 150³ i 250³. Oko sat i po, treba 48 GB memorije
+#   ./run.sh mjerenje         direktni solveri, svi Eigenovi i naš, na svim matricama iz data/ i na dva generisana
+#                             grafa. Nekoliko sati. Rezultat: poredjenje.csv, provjera.txt i prikaz/
+#   ./run.sh provjera [IME [NITI]]   nezavisna provjera: isto poređenje u kratkom programu (apps/check_against_eigen.cpp),
+#                             bez ostatka mjernog koda. Bez imena ide kroz matrice iz zadatka
+#
+# Pojedinačno mjerenje:
+#   ./run.sh bench [OPCIJE]   npr. ./run.sh bench --cg --matrices thermal2 --solvers ours-cg,eigen-cg --threads 1,4
+#                             Bez opcija poredi direktne solvere na svim matricama iz data/. Sve opcije: ./run.sh bench --help
+#
+# Pregled:
+#   ./run.sh rezultati        tabele iz sačuvanih mjerenja: direktni solveri, CG i rast
+#   ./run.sh prikaz           slike matrica i snimci rada niti za stranicu (bench ih ne pravi)
+#   ./run.sh ui --izvoz F     ista stranica kao jedan HTML fajl F, radi i bez servera
+#   ./run.sh grijanje         primjena: stan koji naš solver grije uživo, u browseru
 #   ./run.sh all              setup, test i bench --quick
 #
-# Svoju matricu stavite u data/ (.mtx ili .txt), pa pokrenite ./run.sh bench --matrices IME.
-# Ostale opcije poređenja: ./run.sh bench --help
+# Vlastitu matricu (.mtx ili .txt) stavite u data/ i pokrenite ./run.sh bench --matrices IME.
 #
-# P08_BUILD i P08_DATA mijenjaju foldere za build i matrice, npr. na WSL2 gdje je /mnt/c spor.
+# P08_BUILD i P08_DATA mijenjaju foldere za build i matrice, npr. na WSL2, gdje je /mnt/c spor.
 # P08_EIGEN, P08_MKL i P08_CHOLMOD su folderi u kojima to već imate, ako ne želite preuzimati ponovo.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"

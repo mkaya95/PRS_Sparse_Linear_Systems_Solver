@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--build", default=str(compare.ROOT / "build" / "release"))
     parser.add_argument("--data-dir", default=str(compare.ROOT / "data"))
     parser.add_argument("--matrices", default=None, help="comma-separated names; default all and a regular mesh")
-    parser.add_argument("--quick", action="store_true", help="only the professor's matrices")
+    parser.add_argument("--quick", action="store_true", help="only the matrices of the assignment, pegase_*")
     parser.add_argument("--threads", default=None, help="counts to record, like 1,2,4; default as in compare.py")
     parser.add_argument("--machine", default=None, help="name of this machine; default from its processor")
     parser.add_argument("--out", default=None, help="folder for the files, instead of the one of the machine")

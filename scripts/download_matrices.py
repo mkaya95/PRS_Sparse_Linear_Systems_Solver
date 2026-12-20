@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Downloads the benchmark matrices: the professor's from Google Drive, the rest from SuiteSparse.
+"""Downloads the benchmark matrices: those of the assignment from Google Drive, the rest from SuiteSparse.
 
-scripts/suite.json lists them. The professor's files keep their names and are checked against the SHA-256
+scripts/suite.json lists them. The assignment's files keep their names and are checked against the SHA-256
 recorded there. --professor downloads only those three, 27 MB.
 
 A SuiteSparse matrix ends up as DATA_DIR/NAME.mtx. The main host may refuse scripted downloads, so
@@ -113,7 +113,7 @@ def main():
     parser.add_argument("--data-dir", default=str(ROOT / "data"))
     parser.add_argument("--suite", default=str(ROOT / "scripts" / "suite.json"))
     parser.add_argument("--only", default=None, help="comma-separated matrix names")
-    parser.add_argument("--professor", action="store_true", help="only the professor's matrices")
+    parser.add_argument("--professor", action="store_true", help="only the three matrices of the assignment (pegase_*)")
     args = parser.parse_args()
 
     with open(args.suite, encoding="utf-8") as f:
