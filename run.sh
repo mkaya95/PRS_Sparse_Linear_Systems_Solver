@@ -13,6 +13,10 @@
 #   ./run.sh cg               isto za iterativni solver (CG) iz ranijih faza: Eigenov sa Jacobi i sa IC
 #                             prekondicionerom, naš sa istim Jacobijem, sa IC(0) i sa blok IC(0), na matricama do 20
 #                             miliona nenula, i propusnost memorije. Oko 3 sata, i isto nastavlja gdje je stalo
+#   ./run.sh rast             CG i direktni solver na sve većim 3D mrežama (poisson3d, od 64 hiljade do 8 miliona
+#                             nepoznatih), sa svim jezgrama: gdje CG postaje brži i gdje direktnom ponestane memorije.
+#                             Oko pola sata na laptopu sa 8 jezgara, i isto nastavlja gdje je stalo
+#   ./run.sh rast --sve       isto, i mreže od 3,4 i 15,6 miliona nepoznatih. Oko sat i po, a treba 48 GB memorije
 #   ./run.sh provjera [IME [NITI]]   isto poređenje u jednom kratkom programu (apps/check_against_eigen.cpp), bez
 #                             ostatka našeg koda za mjerenje. Bez imena ide kroz profesorove matrice
 #   ./run.sh rezultati        ponovo ispisuje sačuvane tabele
@@ -179,6 +183,29 @@ measure_cg() {
   echo "Sve je u folderu $folder (cg.csv i propusnost.csv)"
 }
 
+# Kako vrijeme i memorija rastu sa veličinom: 3D mreže od 40³ do 250³ tačaka, generisane u memoriji. Direktnom
+# solveru faktor 3D mreže raste brže od same matrice, pa se na najvećim preskoči jer ne bi stao u memoriju; CG
+# troši memoriju samo za matricu i nekoliko vektora. Svi rade sa svim jezgrama, a rezultat ide u rast.csv.
+grow() {
+  local folder cores sides="40 60 80 100 120 200" sizes=""
+  if [ "${1:-}" = "--sve" ]; then
+    sides="40 60 80 100 120 150 200 250"
+    shift
+  fi
+  build_release
+  folder=$(python3 scripts/compare.py --build "$build/release" --data-dir "$data" --where "$@")
+  # Fizičke jezgre, kako ih broji i scripts/compare.py.
+  cores=$(python3 -c 'import os, sys; sys.path.insert(0, "scripts"); import compare
+print(compare.cpu_order(os.sched_getaffinity(0))[1])')
+  for side in $sides; do sizes+="${sizes:+,}poisson3d:$side"; done
+  # 1 znači da neki solver nije uspio ili nije konvergirao. I to je rezultat.
+  python3 scripts/compare.py --build "$build/release" --data-dir "$data" --full --matrices "$sizes" \
+    --solvers ours-cholesky --threads "$cores" --out "$folder/rast.csv" "$@" || [ $? = 1 ]
+  python3 scripts/compare.py --build "$build/release" --data-dir "$data" --full --cg --matrices "$sizes" \
+    --solvers eigen-cg,ours-cg,ours-cg-ic0,ours-cg-bj --threads "$cores" --out "$folder/rast.csv" "$@" || [ $? = 1 ]
+  echo "Sve je u $folder/rast.csv"
+}
+
 # check [IME [NITI]]
 check() {
   local name="${1:-}" threads="${2:-1}" file
@@ -224,6 +251,7 @@ case "$command" in
   bench) bench "$@" ;;
   mjerenje) measure "$@" ;;
   cg) measure_cg "$@" ;;
+  rast) grow "$@" ;;
   provjera) check "$@" ;;
   prikaz) views "$@" ;;
   rezultati) results ;;
